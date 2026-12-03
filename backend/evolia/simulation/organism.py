@@ -1,0 +1,199 @@
+"""Autonomous Artificial Organism Agent Model."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
+
+import numpy as np
+
+from ..emotions.affect import AffectiveState
+from ..genetics.genome import Genome
+from ..intelligence.brain import EvoliaBrain
+from ..intelligence.memory import OrganismMemory
+from ..social.interactions import CommunicationSystem
+
+
+@dataclass
+class Organism:
+    organism_id: str
+    species_id: str
+    parent_a_id: Optional[str]
+    parent_b_id: Optional[str]
+    generation: int
+    birth_tick: int
+    x: float
+    y: float
+    genome: Genome
+    brain: EvoliaBrain
+    memory: OrganismMemory
+    emotions: AffectiveState
+    lexicon: np.ndarray
+
+    energy: float = 65.0
+    max_energy: float = 100.0
+    health: float = 100.0
+    max_health: float = 100.0
+    hydration: float = 80.0
+    age: int = 0
+    alive: bool = True
+    death_tick: Optional[int] = None
+    death_cause: Optional[str] = None
+    offspring_count: int = 0
+    descendant_ids: List[str] = field(default_factory=list)
+    known_blueprints: List[str] = field(default_factory=list)
+    community_id: Optional[str] = None
+    role: str = "juvenile"
+    last_action: str = "explore"
+    last_signal: Optional[int] = None
+    last_signal_tick: int = -100
+    repro_cooldown: int = 0
+
+    inventory: Dict[str, float] = field(
+        default_factory=lambda: {
+            "food": 1.0,
+            "water": 1.0,
+            "wood": 0.0,
+            "stone": 0.0,
+            "organic": 0.0,
+            "minerals": 0.0,
+        }
+    )
+    skills: Dict[str, float] = field(
+        default_factory=lambda: {
+            "foraging": 0.1,
+            "construction": 0.1,
+            "communication": 0.1,
+            "defense": 0.1,
+            "innovation": 0.1,
+        }
+    )
+    action_counts: Dict[str, int] = field(default_factory=dict)
+    total_resources_gathered: float = 0.0
+    structures_built: int = 0
+    inventions_created: int = 0
+    social_transmissions: int = 0
+    intelligence_score: float = 0.0
+    fitness_score: float = 0.0
+    lifecycle_stage: str = "birth"
+    lifetime_events: List[Dict[str, Any]] = field(default_factory=list)
+
+    def update_lifecycle_stage(self) -> None:
+        if not self.alive:
+            self.lifecycle_stage = "deceased"
+        elif self.age < 8:
+            self.lifecycle_stage = "birth"
+        elif self.age < 25:
+            self.lifecycle_stage = "development"
+        elif self.age < 55:
+            self.lifecycle_stage = "learning"
+        elif self.age < 220:
+            self.lifecycle_stage = "reproduction" if self.offspring_count > 0 else "adulthood"
+        else:
+            self.lifecycle_stage = "aging"
+
+    def compute_metrics(self) -> None:
+        """
+        Compute composite intelligence benchmark & calculated fitness strictly from
+        measured behavioral outcomes (learning delta, memory richness, innovation, survival).
+        """
+        b_avg_r = max(0.0, min(1.0, (self.brain.avg_reward + 0.5) / 2.0))
+        mem_richness = min(
+            1.0,
+            (len(self.memory.episodic) + len(self.memory.spatial) + len(self.memory.semantic))
+            / max(10.0, float(self.memory.capacity * 2.0)),
+        )
+        skill_avg = sum(self.skills.values()) / max(1, len(self.skills))
+        innov = min(1.0, 0.25 * self.inventions_created + 0.1 * self.structures_built + 0.15 * self.social_transmissions)
+        learn_progress = min(1.0, self.brain.learning_updates / 25.0)
+        self.intelligence_score = round(
+            float(0.28 * b_avg_r + 0.22 * mem_richness + 0.20 * skill_avg + 0.15 * learn_progress + 0.15 * innov),
+            4,
+        )
+
+        # Calculated fitness (kept distinct from actual offspring_count!)
+        survival_term = min(1.0, self.age / 250.0)
+        eff_term = min(1.0, self.total_resources_gathered / max(1.0, self.age * 0.4 + 4.0))
+        energy_term = self.energy / max(1.0, self.max_energy)
+        social_term = min(1.0, self.skills["communication"] * 0.5 + self.social_transmissions * 0.15)
+        self.fitness_score = round(
+            float(0.35 * survival_term + 0.25 * eff_term + 0.20 * energy_term + 0.20 * social_term),
+            4,
+        )
+
+    def add_lifetime_event(self, tick: int, kind: str, detail: str) -> None:
+        self.lifetime_events.append({"tick": tick, "kind": kind, "detail": detail})
+        if len(self.lifetime_events) > 50:
+            self.lifetime_events.pop(0)
+
+    def to_compact_state(self, species_color: str = "#06B6D4", species_shape: str = "hex") -> Dict[str, Any]:
+        return {
+            "id": self.organism_id,
+            "species_id": self.species_id,
+            "color": species_color,
+            "shape": species_shape,
+            "x": round(self.x, 3),
+            "y": round(self.y, 3),
+            "energy": round(self.energy, 1),
+            "health": round(self.health, 1),
+            "age": self.age,
+            "gen": self.generation,
+            "size": round(self.genome.genes["body_size"], 2),
+            "alive": self.alive,
+            "stage": self.lifecycle_stage,
+            "role": self.role,
+            "action": self.last_action,
+            "emotion": self.emotions.dominant_emotion(),
+            "community_id": self.community_id,
+            "intel": round(self.intelligence_score, 3),
+            "signal": self.last_signal if (self.age - self.last_signal_tick) <= 3 else None,
+        }
+
+    def to_full_profile(self, species_name: str, species_color: str) -> Dict[str, Any]:
+        return {
+            "organism_id": self.organism_id,
+            "species_id": self.species_id,
+            "species_name": species_name,
+            "species_color": species_color,
+            "parent_a_id": self.parent_a_id,
+            "parent_b_id": self.parent_b_id,
+            "generation": self.generation,
+            "birth_tick": self.birth_tick,
+            "death_tick": self.death_tick,
+            "death_cause": self.death_cause,
+            "alive": self.alive,
+            "lifecycle_stage": self.lifecycle_stage,
+            "position": {"x": round(self.x, 2), "y": round(self.y, 2)},
+            "energy": round(self.energy, 2),
+            "max_energy": self.max_energy,
+            "health": round(self.health, 2),
+            "max_health": self.max_health,
+            "hydration": round(self.hydration, 2),
+            "age": self.age,
+            "offspring_count": self.offspring_count,
+            "descendant_ids": list(self.descendant_ids[:30]),
+            "known_blueprints": list(self.known_blueprints),
+            "community_id": self.community_id,
+            "role": self.role,
+            "last_action": self.last_action,
+            "intelligence_score": self.intelligence_score,
+            "fitness_score": self.fitness_score,
+            "total_resources_gathered": round(self.total_resources_gathered, 2),
+            "structures_built": self.structures_built,
+            "inventions_created": self.inventions_created,
+            "social_transmissions": self.social_transmissions,
+            "genome": {
+                "generation": self.genome.generation,
+                "mutation_count": self.genome.mutation_count,
+                "signature_hash": self.genome.signature_hash(),
+                "grouped": self.genome.grouped(),
+            },
+            "brain": self.brain.architecture_summary(),
+            "brain_weights_preview": self.brain.export_weights_preview(),
+            "emotions": self.emotions.to_dict(),
+            "emotions_history": list(self.emotions.history),
+            "memory": self.memory.summarize(),
+            "inventory": {k: round(v, 2) for k, v in self.inventory.items()},
+            "skills": {k: round(v, 3) for k, v in self.skills.items()},
+            "action_counts": dict(self.action_counts),
+            "lifetime_events": list(self.lifetime_events),
+        }

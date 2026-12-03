@@ -1,0 +1,469 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Activity,
+  Award,
+  Brain,
+  Building2,
+  Camera,
+  Clock,
+  Compass,
+  Cpu,
+  Database,
+  Dna,
+  FlaskConical,
+  Globe2,
+  Hammer,
+  HeartHandshake,
+  Menu,
+  Pause,
+  Play,
+  Settings,
+  SkipForward,
+  Sparkles,
+  Terminal,
+  X,
+} from 'lucide-react';
+import { connectWorldSocket, evoliaApi } from './api/client';
+import { AiObservationConsole } from './components/AiConsoleView';
+import {
+  AnalyticsExperimentsPanel,
+  DigitalBrainLabPanel,
+  EmotionSocialPanel,
+  EvolutionLabPanel,
+  HistoricalTimelinePanel,
+  InventionMuseumPanel,
+  OrganismDatabasePanel,
+  SettingsPanel,
+  UniverseOverviewPanel,
+} from './components/ObservatoryPanels';
+import { OrganismInspectorDrawer } from './components/OrganismInspectorDrawer';
+import { WorldCanvas25D } from './components/WorldCanvas25D';
+import {
+  NavSection,
+  OrganismProfile,
+  SimMetricsPoint,
+  TerrainPayload,
+  WorldFrame,
+  WorldSummary,
+} from './types/evolia';
+
+const BIOME_NAMES = ['Deep Water', 'River', 'Grassland', 'Forest', 'Valley', 'Mountain', 'Cave', 'Arid'];
+
+const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: React.ComponentType<any> }> = [
+  { id: 'overview', label: 'Universe Overview', icon: Compass },
+  { id: 'explorer', label: 'World Explorer', icon: Globe2 },
+  { id: 'organisms', label: 'Organism Database', icon: Database },
+  { id: 'brain', label: 'Digital Brain Lab', icon: Brain },
+  { id: 'evolution', label: 'Evolution Lab', icon: Dna },
+  { id: 'social', label: 'Emotions & Social', icon: HeartHandshake },
+  { id: 'construction', label: 'Construction Studio', icon: Hammer },
+  { id: 'civilization', label: 'Civilization Explorer', icon: Building2 },
+  { id: 'museum', label: 'Invention Museum', icon: Award },
+  { id: 'ai', label: 'AI Observation Console', icon: Terminal },
+  { id: 'analytics', label: 'Analytics & Experiments', icon: FlaskConical },
+  { id: 'timeline', label: 'Historical Timeline', icon: Clock },
+  { id: 'settings', label: 'Settings', icon: Settings },
+];
+
+export function App() {
+  const [activeNav, setActiveNav] = useState<NavSection>('explorer');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [wsConnected, setWsConnected] = useState(false);
+
+  const [health, setHealth] = useState<any>(null);
+  const [summary, setSummary] = useState<WorldSummary | null>(null);
+  const [terrain, setTerrain] = useState<TerrainPayload | null>(null);
+  const [frame, setFrame] = useState<WorldFrame | null>(null);
+  const [history, setHistory] = useState<SimMetricsPoint[]>([]);
+  const [running, setRunning] = useState(true);
+  const [speed, setSpeed] = useState(6);
+
+  const [selectedOrganismId, setSelectedOrganismId] = useState<string | null>(null);
+  const [selectedProfile, setSelectedProfile] = useState<OrganismProfile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [selectedTile, setSelectedTile] = useState<{ x: number; y: number } | null>(null);
+  const [snapshotNotice, setSnapshotNotice] = useState<string | null>(null);
+
+  const refreshWorld = useCallback(async () => {
+    try {
+      const [h, cur, evo] = await Promise.all([
+        evoliaApi.health(),
+        evoliaApi.currentWorld(),
+        evoliaApi.getEvolution(),
+      ]);
+      setHealth(h);
+      setSummary(cur.summary);
+      setTerrain(cur.terrain);
+      setFrame(cur.frame);
+      setRunning(cur.running);
+      setSpeed(cur.ticks_per_second || 6);
+      if (evo?.metrics_history) {
+        setHistory(evo.metrics_history);
+      }
+    } catch {
+      // Backend still booting
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshWorld();
+    const disconnect = connectWorldSocket(
+      (msg) => {
+        if (msg.type === 'world_init') {
+          setSummary(msg.summary);
+          setTerrain(msg.terrain);
+          setFrame(msg.frame);
+          setRunning(Boolean(msg.running));
+        } else if (msg.type === 'world_frame') {
+          setFrame((prev) => ({
+            ...msg,
+            food_grid: msg.food_grid ?? prev?.food_grid,
+          }));
+          if (msg.running !== undefined) setRunning(Boolean(msg.running));
+          if (msg.metrics) {
+            setHistory((prev) => {
+              const last = prev[prev.length - 1];
+              if (last && last.tick === msg.metrics.tick) return prev;
+              const next = [...prev, msg.metrics];
+              return next.length > 250 ? next.slice(next.length - 250) : next;
+            });
+          }
+        }
+      },
+      setWsConnected
+    );
+    return disconnect;
+  }, [refreshWorld]);
+
+  const inspectOrganism = useCallback(async (id: string) => {
+    setSelectedOrganismId(id);
+    setProfileLoading(true);
+    try {
+      const prof = await evoliaApi.getOrganism(id);
+      setSelectedProfile(prof);
+    } catch {
+      setSelectedProfile(null);
+    } finally {
+      setProfileLoading(false);
+    }
+  }, []);
+
+  const toggleRun = async () => {
+    if (running) {
+      const r = await evoliaApi.pause();
+      setRunning(r.running);
+    } else {
+      const r = await evoliaApi.resume();
+      setRunning(r.running);
+    }
+  };
+
+  const handleStep = async () => {
+    const r = await evoliaApi.step(10);
+    setFrame(r.frame);
+  };
+
+  const handleSnapshot = async () => {
+    const r = await evoliaApi.takeSnapshot();
+    setSnapshotNotice(`Saved checkpoint at Tick ${r.tick}`);
+    setTimeout(() => setSnapshotNotice(null), 3000);
+  };
+
+  const handleSpeedChange = async (tps: number) => {
+    setSpeed(tps);
+    await evoliaApi.setSpeed(tps);
+  };
+
+  const m = frame?.metrics || summary?.metrics;
+  const climate = frame?.climate || summary?.climate;
+
+  return (
+    <div className="min-h-[100dvh] bg-[#111318] text-[#F1F5F9] flex flex-col lg:flex-row">
+      {/* Sidebar Navigation */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-30 w-64 bg-[#15181E] border-r border-[#2A2F3A] flex flex-col transition-transform lg:static lg:translate-x-0 ${
+          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="px-5 py-4 border-b border-[#2A2F3A] flex items-center justify-between">
+          <div>
+            <div className="flex items-center gap-2">
+              <Cpu className="w-5 h-5 text-cyan-400" />
+              <span className="text-lg font-bold tracking-tight text-slate-100">EVOLIA</span>
+            </div>
+            <p className="text-xs text-slate-400 mt-0.5">Digital Universe Observatory</p>
+          </div>
+          <button
+            onClick={() => setMobileMenuOpen(false)}
+            className="lg:hidden p-1.5 text-slate-400 hover:text-slate-100"
+            aria-label="Close navigation"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <nav className="flex-1 overflow-y-auto p-3 space-y-1">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeNav === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => {
+                  setActiveNav(item.id);
+                  setMobileMenuOpen(false);
+                }}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors text-left ${
+                  active
+                    ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-medium'
+                    : 'text-slate-300 hover:bg-[#1E222A] hover:text-slate-100 border border-transparent'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-4 border-t border-[#2A2F3A] text-xs font-mono-num space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-slate-400">Stream</span>
+            <span className={wsConnected ? 'text-teal-300' : 'text-amber-300'}>
+              {wsConnected ? 'LIVE WS' : 'RECONNECTING'}
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-slate-400">Mode</span>
+            <span className="text-slate-200">OBSERVER</span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-slate-400">Tick Cost</span>
+            <span className="text-slate-200">{m?.tick_ms ?? 0} ms</span>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Observatory Workspace */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Top Telemetry & Time Control Header */}
+        <header className="bg-[#15181E] border-b border-[#2A2F3A] px-4 lg:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 rounded-lg bg-[#1F232B] text-slate-300"
+              aria-label="Open menu"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+            <div>
+              <div className="text-sm font-semibold text-slate-100">
+                {summary?.name || 'EVOLIA Universe'}
+              </div>
+              <div className="text-xs font-mono-num text-slate-400 flex flex-wrap gap-x-3">
+                <span>Tick {frame?.tick ?? summary?.tick ?? 0}</span>
+                <span>Gen {m?.generation_max ?? 0}</span>
+                <span>{climate?.season_name || 'Spring'}</span>
+                <span>Pop {m?.population ?? 0}</span>
+                <span>Species {m?.active_species ?? 0}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {snapshotNotice && (
+              <span className="text-xs font-mono-num text-teal-300 bg-teal-500/10 border border-teal-500/30 px-2.5 py-1 rounded">
+                {snapshotNotice}
+              </span>
+            )}
+            <button
+              onClick={toggleRun}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                running
+                  ? 'bg-amber-500/15 text-amber-300 border border-amber-500/40 hover:bg-amber-500/25'
+                  : 'bg-cyan-500 text-[#091015] hover:bg-cyan-400'
+              }`}
+            >
+              {running ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              {running ? 'Pause' : 'Resume'}
+            </button>
+
+            <button
+              onClick={handleStep}
+              className="px-3 py-1.5 rounded-lg bg-[#1F232B] border border-[#2A2F3A] text-xs text-slate-200 hover:border-cyan-500/50 flex items-center gap-1"
+              title="Advance 10 simulation ticks"
+            >
+              <SkipForward className="w-3.5 h-3.5" />
+              +10
+            </button>
+
+            <button
+              onClick={handleSnapshot}
+              className="px-3 py-1.5 rounded-lg bg-[#1F232B] border border-[#2A2F3A] text-xs text-slate-200 hover:border-teal-500/50 flex items-center gap-1"
+              title="Save deterministic world snapshot"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              Snapshot
+            </button>
+          </div>
+        </header>
+
+        {/* Active Section Viewport */}
+        <main className="flex-1 p-4 lg:p-6 overflow-y-auto">
+          {activeNav === 'overview' && (
+            <UniverseOverviewPanel
+              summary={summary}
+              frame={frame}
+              history={history}
+              onNavigateExplorer={() => setActiveNav('explorer')}
+              onWorldChanged={refreshWorld}
+            />
+          )}
+
+          {activeNav === 'explorer' && (
+            <div className="space-y-4">
+              <div className="relative h-[580px] rounded-xl overflow-hidden border border-[#2A2F3A] bg-[#0E1116]">
+                <WorldCanvas25D
+                  terrain={terrain}
+                  organisms={frame?.organisms || []}
+                  structures={frame?.structures || []}
+                  communities={frame?.communities || []}
+                  hazards={frame?.hazards || []}
+                  foodGrid={frame?.food_grid}
+                  selectedOrganismId={selectedOrganismId}
+                  onSelectOrganism={inspectOrganism}
+                  onSelectTile={(x, y) => setSelectedTile({ x, y })}
+                />
+
+                {/* Top-left floating scientific telemetry HUD */}
+                <div className="pointer-events-none absolute top-3 left-3 bg-[#111318]/90 border border-[#2A2F3A] rounded-lg px-3.5 py-2.5 text-xs font-mono-num space-y-1">
+                  <div className="text-cyan-300 font-semibold">
+                    {climate?.season_name || 'Spring'} · Temp {((climate?.global_temp ?? 0.5) * 35).toFixed(1)}°C · Rain {((climate?.rainfall ?? 0.4) * 100).toFixed(0)}%
+                  </div>
+                  <div className="text-slate-300">
+                    Organisms: {frame?.organisms.length ?? 0} · Structures: {frame?.structures.length ?? 0} · Communities: {frame?.communities.length ?? 0}
+                  </div>
+                  <div className="text-slate-400">
+                    Diversity: {(m?.genetic_diversity ?? 0).toFixed(3)} · Mean Intel: {(m?.avg_intelligence ?? 0).toFixed(3)}
+                  </div>
+                </div>
+
+                {/* Selected tile telemetry */}
+                {selectedTile && terrain && (
+                  <div className="absolute bottom-3 left-3 bg-[#111318]/95 border border-[#2A2F3A] rounded-lg px-3.5 py-2.5 text-xs font-mono-num flex items-center gap-4">
+                    <div>
+                      <span className="text-slate-400">Tile </span>
+                      <span className="text-cyan-300">({selectedTile.x}, {selectedTile.y})</span>
+                      <span className="text-slate-300 ml-2">
+                        {BIOME_NAMES[terrain.biome[selectedTile.y]?.[selectedTile.x] ?? 2]}
+                      </span>
+                    </div>
+                    <div className="text-slate-400">
+                      Elev {(terrain.elevation[selectedTile.y]?.[selectedTile.x] ?? 0).toFixed(2)} · Food{' '}
+                      {(frame?.food_grid?.[selectedTile.y]?.[selectedTile.x] ?? 0).toFixed(1)}
+                    </div>
+                    <button onClick={() => setSelectedTile(null)} className="text-slate-400 hover:text-slate-100">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {/* Top-right live events feed */}
+                <div className="hidden md:block absolute top-3 right-3 w-72 bg-[#111318]/90 border border-[#2A2F3A] rounded-lg p-3 text-xs">
+                  <div className="text-[11px] uppercase tracking-wider text-slate-400 font-medium mb-2">
+                    Live Simulation Feed
+                  </div>
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                    {(frame?.recent_events || []).slice().reverse().slice(0, 6).map((ev) => (
+                      <div key={ev.event_id} className="text-slate-300 leading-snug">
+                        <span className="font-mono-num text-cyan-400 mr-1.5">T{ev.tick}</span>
+                        {ev.summary}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Quick organism selector bar below 2.5D viewport */}
+              <div className="bg-[#181B21] border border-[#2A2F3A] rounded-xl p-4">
+                <div className="flex items-center justify-between mb-2.5">
+                  <h3 className="text-xs uppercase tracking-wider text-slate-400 font-medium">
+                    Active Organisms in Sector (click any organism in 3D or below to inspect)
+                  </h3>
+                  <span className="text-xs font-mono-num text-slate-400">
+                    Showing top {Math.min(12, frame?.organisms.length ?? 0)} by intelligence
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {[...(frame?.organisms || [])]
+                    .sort((a, b) => b.intel - a.intel)
+                    .slice(0, 12)
+                    .map((o) => (
+                      <button
+                        key={o.id}
+                        onClick={() => inspectOrganism(o.id)}
+                        className={`px-3 py-1.5 rounded-lg border text-xs font-mono-num flex items-center gap-2 transition-colors ${
+                          selectedOrganismId === o.id
+                            ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                            : 'bg-[#14171D] border-[#262B35] text-slate-300 hover:border-cyan-500/50'
+                        }`}
+                      >
+                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: o.color }} />
+                        <span>{o.id}</span>
+                        <span className="text-slate-500">E:{Math.round(o.energy)}</span>
+                        <span className="text-teal-300">I:{o.intel.toFixed(2)}</span>
+                      </button>
+                    ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeNav === 'organisms' && <OrganismDatabasePanel onSelectOrganism={inspectOrganism} />}
+          {activeNav === 'brain' && (
+            <DigitalBrainLabPanel
+              organisms={frame?.organisms || []}
+              history={history}
+              onSelectOrganism={inspectOrganism}
+            />
+          )}
+          {activeNav === 'evolution' && <EvolutionLabPanel />}
+          {activeNav === 'social' && <EmotionSocialPanel onSelectOrganism={inspectOrganism} />}
+          {activeNav === 'construction' && (
+            <InventionMuseumPanel mode="construction" onSelectOrganism={inspectOrganism} />
+          )}
+          {activeNav === 'civilization' && (
+            <InventionMuseumPanel mode="civilization" onSelectOrganism={inspectOrganism} />
+          )}
+          {activeNav === 'museum' && (
+            <InventionMuseumPanel mode="museum" onSelectOrganism={inspectOrganism} />
+          )}
+          {activeNav === 'ai' && (
+            <AiObservationConsole
+              geminiConfigured={Boolean(health?.gemini_configured)}
+              geminiModel={health?.gemini_model || 'gemini-3-flash-preview'}
+            />
+          )}
+          {activeNav === 'analytics' && <AnalyticsExperimentsPanel history={history} />}
+          {activeNav === 'timeline' && <HistoricalTimelinePanel onRestored={refreshWorld} />}
+          {activeNav === 'settings' && (
+            <SettingsPanel health={health} speed={speed} onChangeSpeed={handleSpeedChange} />
+          )}
+        </main>
+      </div>
+
+      {/* Organism Inspection Drawer */}
+      <OrganismInspectorDrawer
+        profile={selectedProfile}
+        loading={profileLoading}
+        onClose={() => {
+          setSelectedOrganismId(null);
+          setSelectedProfile(null);
+        }}
+        onSelectOrganism={inspectOrganism}
+      />
+    </div>
+  );
+}
+
+export default App;

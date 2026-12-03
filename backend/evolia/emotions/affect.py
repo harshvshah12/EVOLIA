@@ -1,0 +1,133 @@
+"""Computational Affective States (Simulated Emotion-Like Dynamics)."""
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Deque, Dict, List
+
+import numpy as np
+
+EMOTION_KEYS = (
+    "fear",
+    "curiosity",
+    "satisfaction",
+    "frustration",
+    "attachment",
+    "loneliness",
+    "stress",
+    "excitement",
+)
+
+
+@dataclass
+class AffectiveState:
+    """8 numerical affective dimensions in [0, 1] modulating exploration, risk, sociality, and memory."""
+
+    fear: float = 0.12
+    curiosity: float = 0.50
+    satisfaction: float = 0.50
+    frustration: float = 0.10
+    attachment: float = 0.25
+    loneliness: float = 0.20
+    stress: float = 0.15
+    excitement: float = 0.30
+    history: Deque[Dict[str, float]] = field(default_factory=lambda: deque(maxlen=40))
+
+    def update(
+        self,
+        tick: int,
+        energy_ratio: float,
+        health_ratio: float,
+        hazard_pressure: float,
+        reward_delta: float,
+        nearby_allies: int,
+        nearby_threats: int,
+        curiosity_gene: float,
+        attachment_gene: float,
+        discovered_novelty: bool = False,
+    ) -> None:
+        # Homeostatic decay toward baseline + event impulses
+        self.fear = float(
+            np.clip(
+                self.fear * 0.86 + 0.35 * hazard_pressure + 0.22 * min(1.0, nearby_threats * 0.5) + (0.2 if health_ratio < 0.35 else 0.0),
+                0.0,
+                1.0,
+            )
+        )
+        self.stress = float(
+            np.clip(
+                self.stress * 0.88 + 0.25 * max(0.0, 0.5 - energy_ratio) + 0.28 * hazard_pressure + 0.15 * self.frustration,
+                0.0,
+                1.0,
+            )
+        )
+        self.satisfaction = float(
+            np.clip(
+                self.satisfaction * 0.85 + (0.25 * max(0.0, reward_delta)) + 0.12 * energy_ratio - 0.15 * hazard_pressure,
+                0.0,
+                1.0,
+            )
+        )
+        self.frustration = float(
+            np.clip(
+                self.frustration * 0.86 + (0.28 * max(0.0, -reward_delta)) + (0.12 if energy_ratio < 0.3 else 0.0),
+                0.0,
+                1.0,
+            )
+        )
+        self.curiosity = float(
+            np.clip(
+                self.curiosity * 0.88 + 0.14 * curiosity_gene + (0.25 if discovered_novelty else 0.0) - 0.18 * self.fear,
+                0.0,
+                1.0,
+            )
+        )
+        if nearby_allies > 0:
+            self.attachment = float(np.clip(self.attachment * 0.90 + 0.12 * attachment_gene + 0.06 * min(3, nearby_allies), 0.0, 1.0))
+            self.loneliness = float(np.clip(self.loneliness * 0.78, 0.0, 1.0))
+        else:
+            self.attachment = float(np.clip(self.attachment * 0.97, 0.0, 1.0))
+            self.loneliness = float(np.clip(self.loneliness * 0.92 + 0.09 * (0.3 + attachment_gene), 0.0, 1.0))
+
+        self.excitement = float(
+            np.clip(
+                self.excitement * 0.82 + (0.45 if discovered_novelty else 0.0) + 0.20 * max(0.0, reward_delta) + 0.10 * self.curiosity,
+                0.0,
+                1.0,
+            )
+        )
+
+        if tick % 5 == 0:
+            snap = self.to_dict()
+            snap["tick"] = tick
+            self.history.append(snap)
+
+    def exploration_modifier(self) -> float:
+        """Curiosity and excitement lift exploration; fear and stress suppress risk-taking."""
+        return float(np.clip(0.04 + 0.18 * self.curiosity + 0.08 * self.excitement - 0.10 * self.fear, 0.02, 0.35))
+
+    def memory_importance_boost(self) -> float:
+        return float(0.15 + 0.35 * max(self.fear, self.excitement, self.frustration, self.satisfaction))
+
+    def action_bias_vector(self) -> np.ndarray:
+        """Affective bias added to neural policy logits (matches ACTIONS indices 0..15)."""
+        bias = np.zeros(16, dtype=np.float32)
+        bias[0] += 0.35 * self.stress         # move_forage
+        bias[1] += 0.55 * self.curiosity      # explore
+        bias[6] += 0.85 * self.fear           # hide
+        bias[7] += 0.50 * self.fear + 0.25 * self.frustration  # defend
+        bias[8] += 0.45 * self.loneliness + 0.25 * self.excitement  # communicate
+        bias[9] += 0.60 * self.attachment + 0.35 * self.loneliness  # cooperate
+        bias[10] += 0.45 * self.frustration   # compete
+        bias[11] += 0.40 * self.attachment + 0.25 * self.satisfaction  # trade
+        bias[12] += 0.35 * self.satisfaction + 0.20 * self.stress  # construct
+        bias[14] += 0.65 * self.curiosity + 0.35 * self.excitement  # experiment
+        bias[15] += 0.55 * self.satisfaction - 0.50 * self.fear  # reproduce
+        return bias
+
+    def dominant_emotion(self) -> str:
+        vals = {k: getattr(self, k) for k in EMOTION_KEYS}
+        return max(vals, key=vals.get)
+
+    def to_dict(self) -> Dict[str, float]:
+        return {k: round(float(getattr(self, k)), 3) for k in EMOTION_KEYS}

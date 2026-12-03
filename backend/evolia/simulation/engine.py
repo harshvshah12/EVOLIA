@@ -1,0 +1,986 @@
+"""Core EVOLIA Simulation Engine: Deterministic Tick Loop, Spatial Hash, Batched Decisioning, Snapshots."""
+from __future__ import annotations
+
+import base64
+import gzip
+import json
+import math
+import pickle
+import threading
+import time
+import uuid
+from collections import defaultdict
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
+import torch
+
+from ..civilization.engine import CivilizationEngine
+from ..emotions.affect import AffectiveState
+from ..genetics.genome import Genome, TaxonomyTracker
+from ..innovation.construction import PROBLEMS, ConstructionEngine
+from ..intelligence.brain import ACTIONS, OBS_DIM, EvoliaBrain
+from ..intelligence.memory import OrganismMemory
+from ..social.interactions import CommunicationSystem, RelationshipManager
+from ..world.environment import EnvironmentState
+from ..world.terrain import BIOME_IDS, ID_TO_BIOME, generate_terrain
+from .organism import Organism
+
+
+@dataclass
+class SimulationConfig:
+    world_id: str = ""
+    name: str = "Genesis Prime"
+    seed: int = 42
+    width: int = 64
+    height: int = 64
+    preset: str = "temperate_archipelago"
+    initial_population: int = 80
+    max_population: int = 350
+    scarcity_factor: float = 1.0
+    mutation_scale: float = 1.0
+    learning_enabled: bool = True
+    communication_enabled: bool = True
+    construction_enabled: bool = True
+    social_learning_enabled: bool = True
+    enable_hazards: bool = True
+    ticks_per_second: float = 6.0
+    snapshot_interval: int = 50
+
+
+class SpatialGrid:
+    """Fast O(1) spatial hash grid for neighbor queries across hundreds/thousands of organisms."""
+
+    def __init__(self, cell_size: float = 6.0) -> None:
+        self.cell_size = cell_size
+        self.cells: Dict[Tuple[int, int], List[Organism]] = defaultdict(list)
+
+    def clear(self) -> None:
+        self.cells.clear()
+
+    def insert(self, org: Organism) -> None:
+        cx = int(org.x // self.cell_size)
+        cy = int(org.y // self.cell_size)
+        self.cells[(cx, cy)].append(org)
+
+    def query_radius(self, x: float, y: float, radius: float, exclude_id: Optional[str] = None) -> List[Organism]:
+        cx = int(x // self.cell_size)
+        cy = int(y // self.cell_size)
+        span = int(math.ceil(radius / self.cell_size))
+        r2 = radius * radius
+        out: List[Organism] = []
+        for dx in range(-span, span + 1):
+            for dy in range(-span, span + 1):
+                for org in self.cells.get((cx + dx, cy + dy), ()):
+                    if org.organism_id == exclude_id or not org.alive:
+                        continue
+                    dist2 = (org.x - x) ** 2 + (org.y - y) ** 2
+                    if dist2 <= r2:
+                        out.append(org)
+        return out
+
+
+class SimulationWorld:
+    """Self-contained live digital universe with deterministic RNG, AI brains, evolution, and civilization."""
+
+    def __init__(self, config: SimulationConfig) -> None:
+        self.config = config
+        if not self.config.world_id:
+            self.config.world_id = f"world-{uuid.uuid4().hex[:8]}"
+        self.world_id = self.config.world_id
+
+        # Deterministic RNGs
+        self.rng = np.random.default_rng(self.config.seed)
+        torch.manual_seed(self.config.seed)
+
+        self.tick: int = 0
+        self.terrain = generate_terrain(
+            width=self.config.width,
+            height=self.config.height,
+            seed=self.config.seed,
+            preset=self.config.preset,
+        )
+        self.env = EnvironmentState(
+            terrain=self.terrain,
+            rng=self.rng,
+            scarcity_factor=self.config.scarcity_factor,
+            enable_hazards=self.config.enable_hazards,
+        )
+        self.taxonomy = TaxonomyTracker(divergence_threshold=0.22)
+        self.relationships = RelationshipManager()
+        self.comms = CommunicationSystem()
+        self.construction = ConstructionEngine(self.terrain)
+        self.civilization = CivilizationEngine()
+        self.spatial = SpatialGrid(cell_size=6.0)
+
+        self.organisms: Dict[str, Organism] = {}
+        self.events_log: List[Dict[str, Any]] = []
+        self.pending_db_events: List[Dict[str, Any]] = []
+        self.metrics_history: List[Dict[str, Any]] = []
+
+        self._org_counter = 0
+        self._event_counter = 0
+        self.total_births = 0
+        self.total_deaths = 0
+        self.last_tick_ms = 0.0
+        self._lock = threading.RLock()
+
+        self._spawn_initial_population()
+        self._record_metrics_point()
+
+    def _next_org_id(self) -> str:
+        self._org_counter += 1
+        return f"org-{self._org_counter:05d}"
+
+    def _log_event(self, event_type: str, summary: str, subject_id: Optional[str] = None, payload: Optional[Dict[str, Any]] = None) -> None:
+        self._event_counter += 1
+        ev = {
+            "event_id": f"ev-{self.world_id}-{self._event_counter:06d}",
+            "tick": self.tick,
+            "event_type": event_type,
+            "subject_id": subject_id,
+            "summary": summary,
+            "payload": payload or {},
+        }
+        self.events_log.append(ev)
+        if len(self.events_log) > 600:
+            self.events_log.pop(0)
+        self.pending_db_events.append(ev)
+        if len(self.pending_db_events) > 300:
+            self.pending_db_events.pop(0)
+
+    def _spawn_initial_population(self) -> None:
+        # Pick habitable starting tiles (not deep water)
+        land_coords = np.argwhere(self.terrain.biome != BIOME_IDS["water"])
+        if len(land_coords) == 0:
+            land_coords = np.argwhere(self.terrain.elevation >= 0.0)
+
+        # Create 3-5 founder lineages so evolutionary tree starts with real diversity
+        n_founders = min(5, max(2, self.config.initial_population // 15))
+        founder_species: List[Tuple[str, Genome, EvoliaBrain, np.ndarray]] = []
+        for idx in range(n_founders):
+            g = Genome.random(self.rng, generation=0)
+            oid_preview = f"org-{idx + 1:05d}"
+            sp = self.taxonomy.register_founder_species(g, oid_preview, tick=0, rng=self.rng)
+            b = EvoliaBrain(
+                hidden_size=int(round(g.genes["hidden_neurons"])),
+                learning_rate=g.genes["learning_rate"],
+                seed=self.config.seed + idx + 1,
+            )
+            lex = CommunicationSystem.create_lexicon(self.rng)
+            founder_species.append((sp.species_id, g, b, lex))
+
+        for i in range(self.config.initial_population):
+            sp_id, base_g, base_b, base_lex = founder_species[i % n_founders]
+            oid = self._next_org_id()
+            # Slight variation around founder lineage
+            g = base_g.reproduce(self.rng, mutation_scale=0.35) if i >= n_founders else base_g
+            g.generation = 0
+            b = (
+                base_b.clone_and_mutate(
+                    int(round(g.genes["hidden_neurons"])),
+                    g.genes["learning_rate"],
+                    mutation_rate=0.04,
+                    rng=self.rng,
+                )
+                if i >= n_founders
+                else base_b
+            )
+            lex = CommunicationSystem.inherit_lexicon(base_lex, self.rng, mutation_rate=0.04)
+
+            coord = land_coords[int(self.rng.integers(0, len(land_coords)))]
+            y, x = float(coord[0]) + float(self.rng.uniform(0.1, 0.9)), float(coord[1]) + float(self.rng.uniform(0.1, 0.9))
+            org = Organism(
+                organism_id=oid,
+                species_id=sp_id,
+                parent_a_id=None,
+                parent_b_id=None,
+                generation=0,
+                birth_tick=0,
+                x=float(np.clip(x, 0.5, self.terrain.width - 1.5)),
+                y=float(np.clip(y, 0.5, self.terrain.height - 1.5)),
+                genome=g,
+                brain=b,
+                memory=OrganismMemory(capacity=int(round(g.genes["memory_capacity"]))),
+                emotions=AffectiveState(curiosity=g.genes["curiosity_drive"]),
+                lexicon=lex,
+                energy=float(self.rng.uniform(58.0, 82.0)),
+                health=100.0,
+            )
+            org.compute_metrics()
+            org.add_lifetime_event(0, "birth", f"Genesis organism spawned in {ID_TO_BIOME[int(self.terrain.biome[int(org.y), int(org.x)])]}")
+            self.organisms[oid] = org
+            self.total_births += 1
+
+        self._log_event("genesis", f"Universe '{self.config.name}' seeded ({self.config.seed}) with {self.config.initial_population} organisms across {n_founders} lineages.")
+
+    def living_organisms(self) -> List[Organism]:
+        return [o for o in self.organisms.values() if o.alive]
+
+    def _build_observation(self, org: Organism, neighbors: List[Organism]) -> Tuple[np.ndarray, Optional[Tuple[int, int]], Optional[Organism], float, float]:
+        """Build 24-dim observation vector from actual world, spatial memory, and nearby peers."""
+        tx = int(np.clip(org.x, 0, self.terrain.width - 1))
+        ty = int(np.clip(org.y, 0, self.terrain.height - 1))
+        biome_id = int(self.terrain.biome[ty, tx])
+
+        food_here = float(self.env.resources["food"][ty, tx])
+        water_here = float(self.env.resources["water"][ty, tx])
+        wood_here = float(self.env.resources["wood"][ty, tx])
+        stone_here = float(self.env.resources["stone"][ty, tx])
+        mineral_here = float(self.env.resources["minerals"][ty, tx])
+
+        hazard_dmg, shelter_need = self.env.hazard_at(tx, ty)
+        struct_shelter, struct_def, _ = self.construction.shelter_and_defense_near(tx, ty, radius=2)
+        nat_shelter = float(self.terrain.shelter[ty, tx])
+        total_shelter = min(1.0, max(nat_shelter, struct_shelter))
+
+        # Find best nearby food tile within sensory range
+        s_rad = int(min(6, max(2, round(org.genome.genes["sensory_range"] * 0.6))))
+        best_food_pos: Optional[Tuple[int, int]] = None
+        best_food_val = 0.2
+        y0 = max(0, ty - s_rad)
+        y1 = min(self.terrain.height, ty + s_rad + 1)
+        x0 = max(0, tx - s_rad)
+        x1 = min(self.terrain.width, tx + s_rad + 1)
+        food_patch = self.env.resources["food"][y0:y1, x0:x1]
+        if food_patch.size > 0:
+            max_idx = int(np.argmax(food_patch))
+            py, px = divmod(max_idx, food_patch.shape[1])
+            val = float(food_patch[py, px])
+            if val > best_food_val:
+                best_food_val = val
+                best_food_pos = (x0 + px, y0 + py)
+                org.memory.record_spatial("food", best_food_pos[0], best_food_pos[1], val, self.tick)
+
+        if best_food_pos is None:
+            recalled = org.memory.recall_nearest_spatial("food", org.x, org.y, self.tick)
+            if recalled is not None:
+                best_food_pos = (recalled.x, recalled.y)
+
+        fdx = ((best_food_pos[0] - org.x) / max(1.0, float(s_rad))) if best_food_pos else 0.0
+        fdy = ((best_food_pos[1] - org.y) / max(1.0, float(s_rad))) if best_food_pos else 0.0
+
+        # Nearest neighbor
+        nearest_peer: Optional[Organism] = None
+        best_d2 = 1e9
+        for nb in neighbors:
+            d2 = (nb.x - org.x) ** 2 + (nb.y - org.y) ** 2
+            if d2 < best_d2:
+                best_d2 = d2
+                nearest_peer = nb
+
+        ndx = ((nearest_peer.x - org.x) / max(1.0, float(s_rad))) if nearest_peer else 0.0
+        ndy = ((nearest_peer.y - org.y) / max(1.0, float(s_rad))) if nearest_peer else 0.0
+        peer_trust = self.relationships.trust_between(org.organism_id, nearest_peer.organism_id) if nearest_peer else 0.0
+
+        heard_signal = 0.0
+        if nearest_peer is not None and (self.tick - nearest_peer.last_signal_tick) <= 2 and nearest_peer.last_signal is not None:
+            heard_signal = (nearest_peer.last_signal + 1) / 8.0
+
+        obs = np.array(
+            [
+                org.energy / org.max_energy,
+                org.health / org.max_health,
+                org.hydration / 100.0,
+                min(1.0, org.age / 300.0),
+                biome_id / 7.0,
+                min(1.0, food_here / 6.0),
+                min(1.0, water_here / 8.0),
+                min(1.0, wood_here / 6.0),
+                min(1.0, (stone_here + mineral_here) / 8.0),
+                min(1.0, hazard_dmg + shelter_need),
+                total_shelter,
+                float(np.clip(fdx, -1.0, 1.0)),
+                float(np.clip(fdy, -1.0, 1.0)),
+                float(np.clip(ndx, -1.0, 1.0)),
+                float(np.clip(ndy, -1.0, 1.0)),
+                float(np.clip(peer_trust, -1.0, 1.0)),
+                min(1.0, len(neighbors) / 6.0),
+                org.emotions.fear,
+                org.emotions.curiosity,
+                org.emotions.stress,
+                org.emotions.attachment,
+                min(1.0, org.inventory["food"] / 5.0),
+                min(1.0, (org.inventory["wood"] + org.inventory["stone"]) / 6.0),
+                heard_signal,
+            ],
+            dtype=np.float32,
+        )
+        return obs, best_food_pos, nearest_peer, hazard_dmg, total_shelter
+
+    def _move_organism(self, org: Organism, dx: float, dy: float) -> float:
+        speed = org.genome.genes["movement_speed"] * 0.85
+        norm = math.hypot(dx, dy)
+        if norm > 1e-5:
+            dx, dy = (dx / norm) * speed, (dy / norm) * speed
+        nx = float(np.clip(org.x + dx, 0.5, self.terrain.width - 1.5))
+        ny = float(np.clip(org.y + dy, 0.5, self.terrain.height - 1.5))
+        tx, ty = int(nx), int(ny)
+        # Water slows down unless platform exists
+        if int(self.terrain.biome[ty, tx]) == BIOME_IDS["water"] and (tx, ty) not in self.construction.tile_index:
+            nx = float(np.clip(org.x + dx * 0.25, 0.5, self.terrain.width - 1.5))
+            ny = float(np.clip(org.y + dy * 0.25, 0.5, self.terrain.height - 1.5))
+        org.x, org.y = nx, ny
+        return (0.38 * org.genome.genes["body_size"] * speed) / max(0.5, org.genome.genes["energy_efficiency"])
+
+    def step(self, steps: int = 1) -> None:
+        with self._lock:
+            for _ in range(steps):
+                t0 = time.perf_counter()
+                self._step_once()
+                self.last_tick_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    def _step_once(self) -> None:
+        self.tick += 1
+        self.env.reset_tick_locks()
+        new_env_events = self.env.step_climate_and_resources(self.tick)
+        for nev in new_env_events:
+            self._log_event("environment", nev.description, payload=nev.to_dict())
+
+        # Weathering of structures
+        collapsed = self.construction.step_structures(self.env.hazard_at)
+        if collapsed > 0:
+            self._log_event("structure_collapse", f"{collapsed} structure(s) collapsed under environmental wear.")
+
+        # Rebuild spatial index
+        self.spatial.clear()
+        living = self.living_organisms()
+        for org in living:
+            self.spatial.insert(org)
+
+        new_offspring: List[Organism] = []
+
+        # Shuffle execution order deterministically so resource access is fair
+        order = self.rng.permutation(len(living))
+        for idx in order:
+            org = living[int(idx)]
+            if not org.alive:
+                continue
+
+            org.age += 1
+            if org.repro_cooldown > 0:
+                org.repro_cooldown -= 1
+            org.update_lifecycle_stage()
+
+            # Baseline metabolism + brain energy cost
+            body_cost = 0.34 * (org.genome.genes["body_size"] ** 1.1) / max(0.5, org.genome.genes["energy_efficiency"])
+            brain_cost = org.brain.metabolic_cost() * 8.0
+            org.energy -= (body_cost + brain_cost)
+            org.hydration = max(0.0, org.hydration - (0.35 + 0.15 * self.env.climate.global_temp))
+
+            neighbors = self.spatial.query_radius(org.x, org.y, org.genome.genes["sensory_range"], exclude_id=org.organism_id)
+            obs, best_food_pos, nearest_peer, hazard_dmg, total_shelter = self._build_observation(org, neighbors)
+
+            # Action selection via PyTorch EvoliaBrain + affective modulation
+            action_bias = org.emotions.action_bias_vector()
+            explore_eps = org.emotions.exploration_modifier() * (0.5 + 0.5 * org.genome.genes["exploration_tendency"])
+            act_idx, log_prob, _val = org.brain.select_action(
+                obs,
+                action_biases=action_bias,
+                exploration_rate=explore_eps if self.config.learning_enabled else 0.04,
+                rng=self.rng,
+                deterministic=not self.config.learning_enabled and self.rng.random() > 0.1,
+            )
+            action_name = ACTIONS[act_idx]
+            org.last_action = action_name
+            org.action_counts[action_name] = org.action_counts.get(action_name, 0) + 1
+
+            tx = int(np.clip(org.x, 0, self.terrain.width - 1))
+            ty = int(np.clip(org.y, 0, self.terrain.height - 1))
+            biome_name = ID_TO_BIOME[int(self.terrain.biome[ty, tx])]
+            reward = 0.0
+            discovered_novelty = False
+
+            # Execute chosen action with real physics, resource locks, and constraints
+            if action_name == "move_forage":
+                if best_food_pos is not None:
+                    move_cost = self._move_organism(org, best_food_pos[0] - org.x, best_food_pos[1] - org.y)
+                else:
+                    angle = float(self.rng.uniform(0, 2 * math.pi))
+                    move_cost = self._move_organism(org, math.cos(angle), math.sin(angle))
+                org.energy -= move_cost
+                reward += 0.05 if best_food_pos else -0.02
+
+            elif action_name == "explore":
+                angle = float(self.rng.uniform(0, 2 * math.pi))
+                move_cost = self._move_organism(org, math.cos(angle) * 1.4, math.sin(angle) * 1.4)
+                org.energy -= move_cost
+                ntx, nty = int(np.clip(org.x, 0, self.terrain.width - 1)), int(np.clip(org.y, 0, self.terrain.height - 1))
+                f_val = float(self.env.resources["food"][nty, ntx])
+                if f_val > 2.5:
+                    org.memory.record_spatial("food", ntx, nty, f_val, self.tick)
+                    reward += 0.18
+                    discovered_novelty = True
+                if int(self.terrain.biome[nty, ntx]) == BIOME_IDS["cave"]:
+                    org.memory.record_spatial("shelter", ntx, nty, 0.9, self.tick)
+                    reward += 0.12
+
+            elif action_name == "search":
+                # Search for wood / stone / minerals or water
+                angle = float(self.rng.uniform(0, 2 * math.pi))
+                org.energy -= self._move_organism(org, math.cos(angle), math.sin(angle))
+                ntx, nty = int(np.clip(org.x, 0, self.terrain.width - 1)), int(np.clip(org.y, 0, self.terrain.height - 1))
+                for rname in ("water", "wood", "stone", "minerals"):
+                    rv = float(self.env.resources[rname][nty, ntx])
+                    if rv > 1.5:
+                        org.memory.record_spatial(rname, ntx, nty, rv, self.tick)
+                        reward += 0.08
+
+            elif action_name == "gather":
+                # Gather food/water when needed, and also collect nearby building materials
+                gathered_any = 0.0
+                if org.energy < 55.0 or org.inventory["food"] < 1.5:
+                    taken = self.env.consume_resource("food", tx, ty, 2.2 + org.skills["foraging"])
+                    if taken > 0:
+                        org.inventory["food"] += taken
+                        org.total_resources_gathered += taken
+                        org.skills["foraging"] = min(2.0, org.skills["foraging"] + 0.015)
+                        gathered_any += taken
+                if org.hydration < 60.0:
+                    taken_w = self.env.consume_resource("water", tx, ty, 2.5)
+                    if taken_w > 0:
+                        org.hydration = min(100.0, org.hydration + taken_w * 15.0)
+                        org.total_resources_gathered += taken_w
+                        gathered_any += taken_w
+                # Harvest construction materials (wood, stone, organic, minerals) on tile
+                for mat in ("wood", "stone", "organic", "minerals"):
+                    t = self.env.consume_resource(mat, tx, ty, 1.4)
+                    if t > 0:
+                        org.inventory[mat] += t
+                        org.total_resources_gathered += t
+                        gathered_any += t
+                        break
+                reward += 0.35 * gathered_any if gathered_any > 0 else -0.05
+
+            elif action_name == "consume":
+                ate = False
+                if org.inventory["food"] >= 0.4:
+                    portion = min(org.inventory["food"], 1.8)
+                    org.inventory["food"] -= portion
+                    org.energy = min(org.max_energy, org.energy + portion * 16.0)
+                    org.health = min(org.max_health, org.health + portion * 3.5)
+                    reward += 0.42
+                    ate = True
+                else:
+                    # Try grazing directly from tile
+                    taken = self.env.consume_resource("food", tx, ty, 1.5)
+                    if taken > 0:
+                        org.energy = min(org.max_energy, org.energy + taken * 15.0)
+                        org.total_resources_gathered += taken
+                        reward += 0.40
+                        ate = True
+                # Also drink if water on tile
+                if org.hydration < 75.0:
+                    wt = self.env.consume_resource("water", tx, ty, 2.0)
+                    if wt > 0:
+                        org.hydration = min(100.0, org.hydration + wt * 18.0)
+                        reward += 0.2
+                if not ate:
+                    reward -= 0.08
+
+            elif action_name == "rest":
+                org.energy = min(org.max_energy, org.energy + 0.35)  # saves net metabolism
+                if org.energy > 35.0 and org.hydration > 25.0:
+                    org.health = min(org.max_health, org.health + 1.8 + 2.0 * total_shelter)
+                reward += 0.10 if org.health < 75.0 else 0.01
+
+            elif action_name == "hide":
+                # Move toward nearest shelter if known
+                sh = org.memory.recall_nearest_spatial("shelter", org.x, org.y, self.tick)
+                if sh is not None:
+                    org.energy -= self._move_organism(org, sh.x - org.x, sh.y - org.y) * 0.6
+                reward += 0.25 if hazard_dmg > 0.1 else -0.02
+
+            elif action_name == "defend":
+                org.skills["defense"] = min(2.0, org.skills["defense"] + 0.01)
+                reward += 0.15 if len(neighbors) > 0 and org.emotions.fear > 0.3 else -0.02
+
+            elif action_name == "communicate":
+                if self.config.communication_enabled and neighbors:
+                    # Pick context grounded in organism's immediate state
+                    if hazard_dmg > 0.25 or org.emotions.fear > 0.55:
+                        ctx = 0  # danger
+                    elif float(self.env.resources["food"][ty, tx]) > 2.2:
+                        ctx = 1  # food_found
+                    elif float(self.env.resources["water"][ty, tx]) > 3.0:
+                        ctx = 2  # water_found
+                    elif org.energy < 28.0:
+                        ctx = 3  # assist_request
+                    elif total_shelter > 0.5:
+                        ctx = 4  # shelter_ready
+                    elif org.inventory["wood"] + org.inventory["stone"] > 2.0:
+                        ctx = 5  # trade_offer
+                    elif org.community_id is not None:
+                        ctx = 6  # rally
+                    else:
+                        ctx = 7  # greeting
+
+                    listeners = [
+                        (nb.organism_id, nb.lexicon, nb.genome.genes["imitation_tendency"])
+                        for nb in neighbors[:5]
+                    ]
+                    sym, acc = self.comms.emit_and_receive(
+                        self.tick, org.organism_id, org.lexicon, ctx, listeners, self.rng
+                    )
+                    org.last_signal = sym
+                    org.last_signal_tick = self.tick
+                    org.skills["communication"] = min(2.0, org.skills["communication"] + 0.02)
+                    for nb in neighbors[:3]:
+                        self.relationships.record_interaction(org.organism_id, nb.organism_id, "communicate", self.tick)
+                    reward += 0.15 + 0.35 * acc
+                else:
+                    reward -= 0.03
+
+            elif action_name == "cooperate":
+                if nearest_peer is not None:
+                    # Share energy if well-fed, or perform social learning (imitation / blueprint transfer)
+                    shared = False
+                    if org.energy > 55.0 and nearest_peer.energy < 45.0:
+                        transfer = 8.0
+                        org.energy -= transfer
+                        nearest_peer.energy = min(nearest_peer.max_energy, nearest_peer.energy + transfer * 0.9)
+                        shared = True
+                    # Social transmission of blueprints & learned skills
+                    if self.config.social_learning_enabled and org.known_blueprints:
+                        for bp in org.known_blueprints:
+                            if bp not in nearest_peer.known_blueprints:
+                                nearest_peer.known_blueprints.append(bp)
+                                if bp in self.construction.inventions:
+                                    self.construction.inventions[bp].adoption_count += 1
+                                org.social_transmissions += 1
+                                self.civilization.cultural_transmissions += 1
+                                shared = True
+                                break
+                    self.relationships.record_interaction(org.organism_id, nearest_peer.organism_id, "cooperate", self.tick)
+                    org.memory.record_social(nearest_peer.organism_id, 0.5, self.tick)
+                    nearest_peer.memory.record_social(org.organism_id, 0.5, self.tick)
+                    reward += 0.32 if shared else 0.12
+                else:
+                    reward -= 0.04
+
+            elif action_name == "compete":
+                if nearest_peer is not None:
+                    my_pow = org.genome.genes["strength"] * (0.5 + 0.5 * org.energy / 100.0)
+                    peer_pow = nearest_peer.genome.genes["strength"] * (0.5 + 0.5 * nearest_peer.energy / 100.0)
+                    self.relationships.record_interaction(org.organism_id, nearest_peer.organism_id, "compete", self.tick)
+                    org.memory.record_social(nearest_peer.organism_id, -0.5, self.tick)
+                    nearest_peer.memory.record_social(org.organism_id, -0.6, self.tick)
+                    if my_pow > peer_pow and nearest_peer.inventory["food"] > 0.5:
+                        steal = min(1.0, nearest_peer.inventory["food"])
+                        nearest_peer.inventory["food"] -= steal
+                        org.inventory["food"] += steal
+                        nearest_peer.health = max(0.0, nearest_peer.health - 6.0)
+                        reward += 0.22
+                    else:
+                        org.health = max(0.0, org.health - 5.0)
+                        reward -= 0.18
+                else:
+                    reward -= 0.04
+
+            elif action_name == "trade":
+                if nearest_peer is not None:
+                    # Exchange surplus material for needed food/material
+                    traded = 0.0
+                    for mat in ("wood", "stone", "minerals", "organic"):
+                        if org.inventory[mat] > 1.2 and nearest_peer.inventory["food"] > 1.2:
+                            amt = 0.8
+                            org.inventory[mat] -= amt
+                            nearest_peer.inventory[mat] += amt
+                            nearest_peer.inventory["food"] -= amt
+                            org.inventory["food"] += amt
+                            traded += amt
+                            break
+                    if traded > 0:
+                        self.civilization.total_trades += 1
+                        self.civilization.total_trade_volume += traded
+                        if org.community_id and org.community_id in self.civilization.communities:
+                            self.civilization.communities[org.community_id].trade_volume += traded
+                        self.relationships.record_interaction(org.organism_id, nearest_peer.organism_id, "trade", self.tick)
+                        reward += 0.38
+                    else:
+                        reward -= 0.03
+                else:
+                    reward -= 0.04
+
+            elif action_name in ("construct", "experiment"):
+                if self.config.construction_enabled:
+                    is_exp = action_name == "experiment"
+                    # Identify actual problem from local state
+                    if hazard_dmg > 0.15:
+                        problem = "storm_shelter"
+                    elif int(self.terrain.biome[ty, tx]) in (BIOME_IDS["water"], BIOME_IDS["river"]):
+                        problem = "wetland_crossing"
+                    elif int(self.terrain.biome[ty, tx]) in (BIOME_IDS["mountain"], BIOME_IDS["cave"]):
+                        problem = "subterranean_extraction"
+                    elif org.inventory["food"] > 2.5:
+                        problem = "food_preservation"
+                    elif len(neighbors) > 2:
+                        problem = "perimeter_defense"
+                    else:
+                        problem = "thermal_exposure"
+
+                    prefs = {
+                        "wood": org.genome.genes["wood_preference"],
+                        "stone": org.genome.genes["stone_preference"],
+                        "minerals": org.genome.genes["mineral_preference"],
+                    }
+                    pref_mat = max(prefs, key=prefs.get)
+                    res = self.construction.attempt_experiment_or_construct(
+                        tick=self.tick,
+                        organism_id=org.organism_id,
+                        species_id=org.species_id,
+                        generation=org.generation,
+                        x=tx,
+                        y=ty,
+                        inventory=org.inventory,
+                        known_blueprints=org.known_blueprints,
+                        building_efficiency=org.genome.genes["building_efficiency"],
+                        preferred_material=pref_mat,
+                        problem=problem,
+                        rng=self.rng,
+                        community_id=org.community_id,
+                        is_experiment=is_exp,
+                    )
+                    if res is not None:
+                        struct, inv, is_new = res
+                        org.structures_built += 1
+                        org.skills["construction"] = min(2.0, org.skills["construction"] + 0.05)
+                        org.energy -= 2.5
+                        if is_new and inv is not None:
+                            org.inventions_created += 1
+                            org.skills["innovation"] = min(2.0, org.skills["innovation"] + 0.08)
+                            discovered_novelty = True
+                            reward += 0.85
+                            org.add_lifetime_event(self.tick, "invention", f"Discovered {inv.name}")
+                            self._log_event(
+                                "invention",
+                                f"{org.organism_id} discovered '{inv.name}' to solve {problem} at ({tx}, {ty}).",
+                                subject_id=org.organism_id,
+                                payload=inv.to_dict(),
+                            )
+                        else:
+                            reward += 0.40
+                    else:
+                        reward -= 0.04
+                else:
+                    reward -= 0.04
+
+            elif action_name == "repair":
+                sid = self.construction.tile_index.get((tx, ty))
+                if sid and self.construction.structures[sid].durability < 0.9:
+                    st = self.construction.structures[sid]
+                    st.durability = min(st.max_durability, st.durability + 0.35)
+                    st.usage_count += 1
+                    if st.invention_id in self.construction.inventions:
+                        self.construction.inventions[st.invention_id].record_utility_feedback(0.75)
+                    reward += 0.25
+                else:
+                    reward -= 0.03
+
+            elif action_name == "reproduce":
+                thresh = org.genome.genes["reproduction_threshold"]
+                can_repro = (
+                    org.alive
+                    and org.age >= 15
+                    and org.repro_cooldown == 0
+                    and org.energy >= thresh
+                    and (len(living) + len(new_offspring)) < self.config.max_population
+                )
+                if can_repro:
+                    # Sexual recombination if compatible neighbor & tendency allows
+                    partner: Optional[Organism] = None
+                    if org.genome.genes["sexual_tendency"] > 0.45 and neighbors:
+                        for nb in neighbors:
+                            if nb.alive and nb.energy >= 45.0 and nb.species_id == org.species_id:
+                                partner = nb
+                                break
+
+                    n_kids = int(max(1, min(2, round(org.genome.genes["offspring_count"] * 0.6))))
+                    energy_split = org.energy * 0.42
+                    org.energy -= energy_split
+                    org.repro_cooldown = 18
+                    per_kid_energy = energy_split / n_kids
+
+                    for _k in range(n_kids):
+                        kid_id = self._next_org_id()
+                        kid_genome = org.genome.reproduce(
+                            self.rng,
+                            partner=partner.genome if partner else None,
+                            mutation_scale=self.config.mutation_scale,
+                        )
+                        kid_species_id, did_speciate = self.taxonomy.classify_offspring(
+                            kid_genome, org.species_id, kid_id, self.tick, self.rng
+                        )
+                        kid_brain = org.brain.clone_and_mutate(
+                            new_hidden_size=int(round(kid_genome.genes["hidden_neurons"])),
+                            new_lr=kid_genome.genes["learning_rate"],
+                            mutation_rate=kid_genome.genes["mutation_rate"] * self.config.mutation_scale,
+                            rng=self.rng,
+                            partner=partner.brain if partner else None,
+                        )
+                        kid_lex = CommunicationSystem.inherit_lexicon(
+                            org.lexicon, self.rng, mutation_rate=kid_genome.genes["mutation_rate"]
+                        )
+                        kid = Organism(
+                            organism_id=kid_id,
+                            species_id=kid_species_id,
+                            parent_a_id=org.organism_id,
+                            parent_b_id=partner.organism_id if partner else None,
+                            generation=kid_genome.generation,
+                            birth_tick=self.tick,
+                            x=float(np.clip(org.x + self.rng.uniform(-1.0, 1.0), 0.5, self.terrain.width - 1.5)),
+                            y=float(np.clip(org.y + self.rng.uniform(-1.0, 1.0), 0.5, self.terrain.height - 1.5)),
+                            genome=kid_genome,
+                            brain=kid_brain,
+                            memory=OrganismMemory(capacity=int(round(kid_genome.genes["memory_capacity"]))),
+                            emotions=AffectiveState(curiosity=kid_genome.genes["curiosity_drive"]),
+                            lexicon=kid_lex,
+                            energy=max(28.0, per_kid_energy),
+                            health=100.0,
+                            known_blueprints=list(org.known_blueprints[:6]) if self.config.social_learning_enabled else [],
+                        )
+                        kid.compute_metrics()
+                        kid.add_lifetime_event(self.tick, "birth", f"Born from {org.organism_id} (Gen {kid.generation})")
+                        new_offspring.append(kid)
+                        org.offspring_count += 1
+                        org.descendant_ids.append(kid_id)
+                        self.total_births += 1
+
+                        if did_speciate:
+                            sp_name = self.taxonomy.species[kid_species_id].name
+                            self._log_event(
+                                "speciation",
+                                f"New species {sp_name} ({kid_species_id}) diverged from {org.species_id} at Gen {kid.generation}.",
+                                subject_id=kid_id,
+                                payload={"species_id": kid_species_id, "parent_species_id": org.species_id},
+                            )
+                    reward += 0.65
+                else:
+                    reward -= 0.05
+
+            # Apply environmental damage mitigated by shelter
+            if hazard_dmg > 0.01:
+                effective_dmg = max(0.0, hazard_dmg * (1.0 - 0.75 * total_shelter))
+                org.health -= effective_dmg * 4.5
+                if total_shelter > 0.35:
+                    _, _, sh_struct = self.construction.shelter_and_defense_near(tx, ty, radius=2)
+                    if sh_struct is not None:
+                        sh_struct.usage_count += 1
+                        if sh_struct.invention_id in self.construction.inventions:
+                            self.construction.inventions[sh_struct.invention_id].record_utility_feedback(0.85)
+
+            # Starvation / dehydration / senescence penalties
+            if org.energy <= 0.0:
+                org.energy = 0.0
+                org.health -= 8.0
+                reward -= 0.6
+            if org.hydration <= 0.0:
+                org.health -= 4.5
+                reward -= 0.3
+            if org.age > 340:
+                org.health -= (org.age - 340) * 0.12
+
+            # Update affective state
+            nearby_threats = sum(
+                1 for nb in neighbors if self.relationships.trust_between(org.organism_id, nb.organism_id) < -0.2
+            )
+            nearby_allies = len(neighbors) - nearby_threats
+            org.emotions.update(
+                tick=self.tick,
+                energy_ratio=org.energy / org.max_energy,
+                health_ratio=org.health / org.max_health,
+                hazard_pressure=hazard_dmg,
+                reward_delta=reward,
+                nearby_allies=nearby_allies,
+                nearby_threats=nearby_threats,
+                curiosity_gene=org.genome.genes["curiosity_drive"],
+                attachment_gene=org.genome.genes["attachment_tendency"],
+                discovered_novelty=discovered_novelty,
+            )
+
+            # Record memory & RL update
+            org.memory.record_working(self.tick, action_name, biome_name, reward)
+            importance = abs(reward) + org.emotions.memory_importance_boost()
+            if abs(reward) > 0.25 or discovered_novelty:
+                org.memory.record_episodic(
+                    tick=self.tick,
+                    kind="discovery" if discovered_novelty else ("hazard" if reward < 0 else "success"),
+                    action=action_name,
+                    x=tx,
+                    y=ty,
+                    outcome_delta=reward,
+                    importance=importance,
+                    summary=f"{action_name} in {biome_name} (reward={reward:+.2f})",
+                )
+
+            org.brain.record_outcome(obs, act_idx, log_prob, reward)
+            if self.config.learning_enabled and len(org.brain.experience_buffer) >= 8:
+                org.brain.learn_step(learning_enabled=True)
+
+            # Check death
+            if org.health <= 0.0:
+                org.alive = False
+                org.death_tick = self.tick
+                org.lifecycle_stage = "deceased"
+                if org.energy <= 0.0:
+                    org.death_cause = "starvation"
+                elif hazard_dmg > 0.35:
+                    org.death_cause = "environmental_hazard"
+                elif org.age > 340:
+                    org.death_cause = "senescence"
+                else:
+                    org.death_cause = "vital_depletion"
+                org.add_lifetime_event(self.tick, "death", f"Died of {org.death_cause} at age {org.age}")
+                self.total_deaths += 1
+                sp = self.taxonomy.species.get(org.species_id)
+                if sp:
+                    sp.total_deaths += 1
+
+            org.compute_metrics()
+
+        # Register newborns
+        for kid in new_offspring:
+            self.organisms[kid.organism_id] = kid
+
+        # Update species peak populations & extinctions
+        sp_counts: Dict[str, int] = defaultdict(int)
+        for o in self.organisms.values():
+            if o.alive:
+                sp_counts[o.species_id] += 1
+
+        for sid, sp in self.taxonomy.species.items():
+            cnt = sp_counts.get(sid, 0)
+            if cnt > sp.peak_population:
+                sp.peak_population = cnt
+            if cnt == 0 and sp.extinct_tick is None and self.tick > sp.origin_tick:
+                sp.extinct_tick = self.tick
+                self._log_event(
+                    "extinction",
+                    f"Species {sp.name} ({sid}) became extinct at tick {self.tick} (peak pop {sp.peak_population}).",
+                    subject_id=sid,
+                )
+
+        # Periodic emergent civilization clustering (every 5 ticks)
+        if self.tick % 5 == 0:
+            self.civilization.detect_and_update(
+                self.tick, self.living_organisms(), self.relationships, self.construction.structures
+            )
+
+        # Periodic metrics sample
+        if self.tick % 5 == 0:
+            self._record_metrics_point()
+
+    def _record_metrics_point(self) -> None:
+        living = self.living_organisms()
+        pop = len(living)
+        deceased = [o for o in self.organisms.values() if not o.alive]
+        avg_life = (sum(o.age for o in deceased) / len(deceased)) if deceased else (sum(o.age for o in living) / max(1, pop))
+        avg_intel = (sum(o.intelligence_score for o in living) / pop) if pop else 0.0
+        avg_fit = (sum(o.fitness_score for o in living) / pop) if pop else 0.0
+        avg_energy = (sum(o.energy for o in living) / pop) if pop else 0.0
+        gen_max = max((o.generation for o in self.organisms.values()), default=0)
+        div = self.taxonomy.compute_genetic_diversity([o.genome for o in living])
+        active_sp = sum(1 for sp in self.taxonomy.species.values() if sp.extinct_tick is None)
+        extinct_sp = sum(1 for sp in self.taxonomy.species.values() if sp.extinct_tick is not None)
+        comms_m = self.comms.metrics()
+        civ_m = self.civilization.summary()
+
+        point = {
+            "tick": self.tick,
+            "population": pop,
+            "total_births": self.total_births,
+            "total_deaths": self.total_deaths,
+            "generation_max": gen_max,
+            "active_species": active_sp,
+            "extinct_species": extinct_sp,
+            "genetic_diversity": div,
+            "avg_lifespan": round(avg_life, 2),
+            "avg_intelligence": round(avg_intel, 4),
+            "avg_fitness": round(avg_fit, 4),
+            "avg_energy": round(avg_energy, 2),
+            "structures": len(self.construction.structures),
+            "inventions": len(self.construction.inventions),
+            "communities": civ_m["active_communities"],
+            "settled_population": civ_m["settled_population"],
+            "trade_volume": civ_m["total_trade_volume"],
+            "signal_accuracy": comms_m["signal_accuracy"],
+            "convention_convergence": comms_m["convention_convergence"],
+            "tick_ms": self.last_tick_ms,
+        }
+        self.metrics_history.append(point)
+        if len(self.metrics_history) > 400:
+            self.metrics_history.pop(0)
+
+    def current_summary(self) -> Dict[str, Any]:
+        with self._lock:
+            latest = self.metrics_history[-1] if self.metrics_history else {}
+            return {
+                "world_id": self.world_id,
+                "name": self.config.name,
+                "seed": self.config.seed,
+                "width": self.terrain.width,
+                "height": self.terrain.height,
+                "preset": self.config.preset,
+                "tick": self.tick,
+                "climate": self.env.climate.to_dict(),
+                "active_hazards": [e.to_dict() for e in self.env.active_events],
+                "resources_total": self.env.total_resources_summary(),
+                "metrics": latest,
+                "relationships": self.relationships.summary_stats(),
+                "communication": self.comms.metrics(),
+                "civilization": self.civilization.summary(),
+                "learning_enabled": self.config.learning_enabled,
+            }
+
+    def live_frame_payload(self) -> Dict[str, Any]:
+        """Compact real-time state frame streamed over WebSocket to the 2.5D Three.js renderer."""
+        with self._lock:
+            sp_map = self.taxonomy.species
+            orgs_payload = [
+                o.to_compact_state(
+                    species_color=sp_map[o.species_id].color_hex if o.species_id in sp_map else "#06B6D4",
+                    species_shape=sp_map[o.species_id].morphology_shape if o.species_id in sp_map else "hex",
+                )
+                for o in self.organisms.values()
+                if o.alive
+            ]
+            structs_payload = [s.to_dict() for s in self.construction.structures.values()]
+            coms_payload = [c.to_dict() for c in self.civilization.communities.values() if c.is_active]
+            latest = self.metrics_history[-1] if self.metrics_history else {}
+
+            # Compact resource density overlay (food & wood sampled cleanly)
+            return {
+                "type": "world_frame",
+                "world_id": self.world_id,
+                "tick": self.tick,
+                "climate": self.env.climate.to_dict(),
+                "metrics": latest,
+                "organisms": orgs_payload,
+                "structures": structs_payload,
+                "communities": coms_payload,
+                "hazards": [e.to_dict() for e in self.env.active_events],
+                "recent_events": self.events_log[-10:],
+                "food_grid": np.round(self.env.resources["food"], 1).tolist() if (self.tick % 10 == 0 or self.tick <= 2) else None,
+            }
+
+    def to_snapshot_blob(self) -> str:
+        """Serialize complete simulation state deterministically for persistence and replay."""
+        with self._lock:
+            # Exclude non-picklable lock
+            lock = self._lock
+            self._lock = None  # type: ignore
+            try:
+                raw = pickle.dumps(self)
+                compressed = gzip.compress(raw, compresslevel=5)
+                return base64.b64encode(compressed).decode("ascii")
+            finally:
+                self._lock = lock
+
+    @classmethod
+    def from_snapshot_blob(cls, blob: str) -> "SimulationWorld":
+        compressed = base64.b64decode(blob.encode("ascii"))
+        raw = gzip.decompress(compressed)
+        world: SimulationWorld = pickle.loads(raw)
+        world._lock = threading.RLock()
+        return world

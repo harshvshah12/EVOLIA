@@ -1,0 +1,124 @@
+const API_BASE = '';
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    ...init,
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `HTTP ${res.status}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const evoliaApi = {
+  health: () => request<{
+    status: string;
+    mode: string;
+    god_mode_enabled: boolean;
+    running: boolean;
+    active_world_id: string;
+    tick: number;
+    gemini_configured: boolean;
+    gemini_model: string;
+    ai_requests_total: number;
+  }>('/api/health'),
+
+  listWorlds: () => request<{ active_world_id: string; running: boolean; worlds: Array<Record<string, any>> }>('/api/worlds'),
+
+  createWorld: (payload: {
+    name: string;
+    seed: number;
+    width: number;
+    height: number;
+    preset: string;
+    initial_population: number;
+    scarcity_factor: number;
+    learning_enabled: boolean;
+  }) => request<{ world: any; terrain: any }>('/api/worlds', { method: 'POST', body: JSON.stringify(payload) }),
+
+  activateWorld: (worldId: string) =>
+    request<{ world: any; terrain: any }>(`/api/worlds/${worldId}/activate`, { method: 'POST' }),
+
+  currentWorld: () => request<{ summary: any; terrain: any; frame: any; running: boolean; ticks_per_second: number }>('/api/world/current'),
+
+  pause: () => request<{ running: boolean; tick: number }>('/api/simulation/pause', { method: 'POST' }),
+  resume: () => request<{ running: boolean; tick: number }>('/api/simulation/resume', { method: 'POST' }),
+  step: (steps: number) => request<{ tick: number; frame: any }>('/api/simulation/step', { method: 'POST', body: JSON.stringify({ steps }) }),
+  setSpeed: (ticks_per_second: number) =>
+    request<{ ticks_per_second: number }>('/api/simulation/speed', { method: 'POST', body: JSON.stringify({ ticks_per_second }) }),
+
+  takeSnapshot: () => request<{ snapshot_id: string; tick: number }>('/api/simulation/snapshot', { method: 'POST' }),
+  listSnapshots: () => request<{ world_id: string; snapshots: Array<Record<string, any>> }>('/api/simulation/snapshots'),
+  restoreSnapshot: (snapshotId: string) =>
+    request<{ world: any; terrain: any; frame: any }>(`/api/simulation/restore/${snapshotId}`, { method: 'POST' }),
+
+  listOrganisms: (aliveOnly = false, speciesId?: string) => {
+    const params = new URLSearchParams({ alive_only: String(aliveOnly), limit: '250' });
+    if (speciesId) params.set('species_id', speciesId);
+    return request<{ total: number; organisms: any[] }>(`/api/organisms?${params.toString()}`);
+  },
+  getOrganism: (id: string) => request<any>(`/api/organisms/${id}`),
+
+  getEvolution: () => request<{ species: any[]; lineage_edges: any[]; metrics_history: any[]; latest: any }>('/api/evolution'),
+  getSocial: () => request<{ avg_emotions: Record<string, number>; relationships_summary: any; relationship_edges: any[]; communication: any }>('/api/social'),
+  getInnovation: () => request<{ inventions: any[]; structures: any[]; civilization: any }>('/api/innovation'),
+  getEvents: (eventType?: string) => {
+    const params = new URLSearchParams({ limit: '150' });
+    if (eventType) params.set('event_type', eventType);
+    return request<{ events: any[] }>(`/api/events?${params.toString()}`);
+  },
+
+  listExperiments: () => request<{ presets: Record<string, any>; history: any[] }>('/api/experiments'),
+  runExperiment: (payload: { preset_key: string; seeds?: number[]; ticks?: number; initial_population?: number }) =>
+    request<any>('/api/experiments/run', { method: 'POST', body: JSON.stringify(payload) }),
+
+  askAi: (question: string) =>
+    request<{
+      answer: string;
+      model: string;
+      tool_calls: Array<{ tool: string; args: Record<string, any>; preview: string }>;
+      grounded: boolean;
+      latency_ms?: number;
+      tick_observed?: number;
+      error?: string;
+    }>('/api/ai/ask', { method: 'POST', body: JSON.stringify({ question }) }),
+};
+
+export function connectWorldSocket(onMessage: (msg: any) => void, onStatus: (connected: boolean) => void): () => void {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const wsUrl = `${proto}//${window.location.host}/ws/world`;
+  let ws: WebSocket | null = null;
+  let closed = false;
+  let retryTimer: number | undefined;
+
+  const connect = () => {
+    if (closed) return;
+    ws = new WebSocket(wsUrl);
+    ws.onopen = () => onStatus(true);
+    ws.onmessage = (ev) => {
+      try {
+        onMessage(JSON.parse(ev.data));
+      } catch {
+        // Ignore malformed frame
+      }
+    };
+    ws.onclose = () => {
+      onStatus(false);
+      if (!closed) {
+        retryTimer = window.setTimeout(connect, 1500);
+      }
+    };
+    ws.onerror = () => {
+      ws?.close();
+    };
+  };
+
+  connect();
+  return () => {
+    closed = true;
+    if (retryTimer) window.clearTimeout(retryTimer);
+    ws?.close();
+  };
+}
