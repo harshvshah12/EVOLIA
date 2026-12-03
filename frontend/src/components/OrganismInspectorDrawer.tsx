@@ -26,7 +26,7 @@ export const OrganismInspectorDrawer: React.FC<Props> = ({
   if (!profile && !loading) return null;
 
   return (
-    <aside className="fixed inset-y-0 right-0 z-40 w-full max-w-[460px] bg-[#161920] border-l border-[#2A2F3A] flex flex-col shadow-2xl">
+    <aside className="fixed inset-y-0 right-0 z-40 w-full max-w-[420px] lg:static lg:w-[400px] lg:shrink-0 bg-[#161920] border-l border-[#2A2F3A] flex flex-col shadow-2xl">
       <div className="flex items-center justify-between px-5 py-4 border-b border-[#2A2F3A]">
         <div>
           <div className="flex items-center gap-2.5">
@@ -79,7 +79,7 @@ export const OrganismInspectorDrawer: React.FC<Props> = ({
               { id: 'genome', label: 'Genome', icon: Dna },
               { id: 'memory', label: 'Memory', icon: Database },
               { id: 'social', label: 'Lineage', icon: GitBranch },
-              ...(godModeEnabled ? [{ id: 'god', label: 'Boon/Bane', icon: Wand2 }] : []),
+              ...(godModeEnabled ? [{ id: 'god', label: 'God', icon: Wand2 }] : []),
             ].map((t) => {
               const Icon = t.icon;
               const active = tab === t.id;
@@ -87,7 +87,7 @@ export const OrganismInspectorDrawer: React.FC<Props> = ({
                 <button
                   key={t.id}
                   onClick={() => setTab(t.id as any)}
-                  className={`flex items-center gap-1 px-2.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
+                  className={`flex items-center gap-1 px-2 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
                     active
                       ? 'border-cyan-400 text-cyan-300'
                       : 'border-transparent text-slate-400 hover:text-slate-200'
