@@ -24,6 +24,7 @@ useGLTF.preload('/models/prop_rock.glb');
 useGLTF.preload('/models/prop_crystal.glb');
 useGLTF.preload('/models/prop_organic.glb');
 useGLTF.preload('/models/prop_shelter.glb');
+useGLTF.preload('/models/prop_temple.glb');
 
 // Custom GLSL water ripple shader
 const WaterShaderMaterial = shaderMaterial(
@@ -398,6 +399,9 @@ const ACTION_RING_COLORS: Record<string, string> = {
   defend: '#F43F5E',
   reproduce: '#A3E635',
   trade: '#FBBF24',
+  worship: '#FDE047',
+  channel_magic: '#A78BFA',
+  transcend: '#22D3EE',
 };
 
 const CreatureAgent: React.FC<{
@@ -410,6 +414,7 @@ const CreatureAgent: React.FC<{
 }> = React.memo(({ organism, terrain, selected, glbs, onSelect, onFocus }) => {
   const rootRef = useRef<THREE.Group>(null!);
   const bodyRef = useRef<THREE.Group>(null!);
+  const taskVfxRef = useRef<THREE.Mesh>(null!);
 
   const stage = Math.max(0, Math.min(4, organism.evo_stage ?? 0));
   const gltf = glbs[stage] || glbs[0];
@@ -478,6 +483,8 @@ const CreatureAgent: React.FC<{
     const isWorking = act === 'gather' || act === 'construct' || act === 'experiment' || act === 'repair';
     const isEating = act === 'consume';
     const isTalking = act === 'communicate' || act === 'cooperate' || act === 'trade';
+    const isWorship = act === 'worship';
+    const isMagic = act === 'channel_magic' || act === 'transcend';
 
     const bp = organism.bone_pose;
     const stride = isMoving ? Math.sin(t * 7.5) * 0.45 : Math.sin(t * 2.0) * 0.05;
@@ -495,29 +502,38 @@ const CreatureAgent: React.FC<{
     if (partRefs.ArmL) {
       partRefs.ArmL.rotation.x =
         (isWorking
-          ? -0.9 + Math.sin(t * 10.0) * 0.45
-          : isEating
-            ? -1.1 + Math.sin(t * 6.0) * 0.25
-            : isTalking
-              ? -0.4 + Math.sin(t * 5.0) * 0.3
-              : -stride * 0.7) - armRaise;
+          ? -1.05 + Math.sin(t * 11.0) * 0.55
+          : isWorship || isMagic
+            ? -2.2 + Math.sin(t * 4.0) * 0.2
+            : isEating
+              ? -1.1 + Math.sin(t * 6.0) * 0.25
+              : isTalking
+                ? -0.4 + Math.sin(t * 5.0) * 0.3
+                : -stride * 0.7) - armRaise;
     }
     if (partRefs.ArmR) {
       partRefs.ArmR.rotation.x =
         (isWorking
-          ? -0.9 - Math.sin(t * 10.0) * 0.45
-          : isEating
-            ? -1.1 - Math.sin(t * 6.0) * 0.25
-            : stride * 0.7) - armRaise;
+          ? -1.05 - Math.sin(t * 11.0) * 0.55
+          : isWorship || isMagic
+            ? -2.2 - Math.sin(t * 4.0) * 0.2
+            : isEating
+              ? -1.1 - Math.sin(t * 6.0) * 0.25
+              : stride * 0.7) - armRaise;
     }
 
     if (partRefs.Head) {
-      partRefs.Head.rotation.x = bp?.head_tilt ?? (isWorking ? 0.25 : 0.0);
+      partRefs.Head.rotation.x = bp?.head_tilt ?? (isWorship ? -0.45 : isWorking ? 0.28 : 0.0);
     }
 
     if (bodyRef.current) {
-      bodyRef.current.position.y = isMoving ? Math.abs(Math.sin(t * 7.5)) * 0.05 : Math.sin(t * 2.5) * 0.015;
-      bodyRef.current.rotation.x = bp?.spine_pitch ?? (isWorking ? 0.22 : isEating ? 0.18 : 0.0);
+      bodyRef.current.position.y = isMoving ? Math.abs(Math.sin(t * 7.5)) * 0.05 : isMagic ? 0.14 + Math.sin(t * 4) * 0.05 : Math.sin(t * 2.5) * 0.015;
+      bodyRef.current.rotation.x = bp?.spine_pitch ?? (isWorking ? 0.28 : isEating ? 0.18 : isWorship ? 0.22 : 0.0);
+    }
+
+    if (taskVfxRef.current) {
+      taskVfxRef.current.rotation.y = t * 3.0;
+      taskVfxRef.current.rotation.x = t * 1.8;
     }
   });
 
@@ -559,6 +575,26 @@ const CreatureAgent: React.FC<{
             />
           </mesh>
         )}
+
+        {/* Active Task VFX directly in front of creature while building, experimenting, praying, or casting magic */}
+        {(organism.action === 'construct' || organism.action === 'experiment' || organism.action === 'repair') && (
+          <mesh ref={taskVfxRef} position={[0, 0.48, 0.68]}>
+            <boxGeometry args={[0.42, 0.42, 0.42]} />
+            <meshBasicMaterial color="#F59E0B" wireframe />
+          </mesh>
+        )}
+        {organism.action === 'worship' && (
+          <mesh position={[0, 1.4, 0]}>
+            <cylinderGeometry args={[0.06, 0.24, 2.6, 8]} />
+            <meshBasicMaterial color="#FDE047" transparent opacity={0.42} />
+          </mesh>
+        )}
+        {(organism.action === 'channel_magic' || organism.action === 'transcend') && (
+          <mesh ref={taskVfxRef} position={[0, 0.85, 0]}>
+            <octahedronGeometry args={[0.55, 0]} />
+            <meshBasicMaterial color="#22D3EE" wireframe />
+          </mesh>
+        )}
       </group>
 
       {(selected || actionColor) && (
@@ -573,15 +609,22 @@ const CreatureAgent: React.FC<{
         </mesh>
       )}
 
-      {/* Render DOM tag ONLY on the currently selected organism for buttery 60fps zooming */}
+      {/* Render DOM tag + live inner thought ONLY on the currently selected organism for buttery 60fps zooming */}
       {selected && (
-        <Html position={[0, 1.55, 0]} center distanceFactor={14} zIndexRange={[10, 0]}>
-          <div className="px-2.5 py-1 rounded bg-[#111318]/95 border border-cyan-400/60 text-[10px] font-mono-num whitespace-nowrap text-slate-100 shadow-lg select-none">
-            <span className="text-cyan-300 font-semibold">{organism.id}</span>
-            <span className="text-slate-400"> · {organism.evo_stage_label || `Stage ${stage}`}</span>
-            <div className="text-teal-300">
+        <Html position={[0, 1.7, 0]} center distanceFactor={14} zIndexRange={[10, 0]}>
+          <div className="px-2.5 py-1.5 rounded bg-[#111318]/95 border border-cyan-400/60 text-[10px] font-mono-num max-w-[240px] text-slate-100 shadow-lg select-none">
+            <div className="whitespace-nowrap">
+              <span className="text-cyan-300 font-semibold">{organism.id}</span>
+              <span className="text-slate-400"> · {organism.evo_stage_label || `Stage ${stage}`}</span>
+            </div>
+            <div className="text-teal-300 whitespace-nowrap">
               {organism.action} {organism.carried_item ? `[${organism.carried_item}]` : ''} · E:{Math.round(organism.energy)}
             </div>
+            {organism.thought && (
+              <div className="text-[9.5px] text-slate-300 font-sans mt-0.5 leading-tight whitespace-normal">
+                “{organism.thought}”
+              </div>
+            )}
           </div>
         </Html>
       )}
@@ -625,37 +668,52 @@ const OrganismsLayer: React.FC<{
 // CONSTRUCTED STRUCTURES (Memoized Blender Shelter GLB)
 // =========================================================================
 
-const ShelterInstance: React.FC<{ s: StructureItem; terrain: TerrainPayload; shelterScene: THREE.Group }> = React.memo(
-  ({ s, terrain, shelterScene }) => {
-    const cloned = useMemo(() => shelterScene.clone(), [shelterScene]);
-    const gy = getGroundY(terrain, s.x, s.y);
-    const wx = s.x - terrain.width / 2;
-    const wz = s.y - terrain.height / 2;
-    const hasRoof = s.components.includes('roof') || s.components.includes('wall') || s.components.includes('support');
-    const isStorage = s.components.includes('storage');
+const ShelterInstance: React.FC<{
+  s: StructureItem;
+  terrain: TerrainPayload;
+  shelterScene: THREE.Group;
+  templeScene: THREE.Group;
+}> = React.memo(({ s, terrain, shelterScene, templeScene }) => {
+  const isTemple = s.components.includes('temple') || s.kind === 'temple';
+  const cloned = useMemo(() => (isTemple ? templeScene.clone() : shelterScene.clone()), [isTemple, shelterScene, templeScene]);
+  const gy = getGroundY(terrain, s.x, s.y);
+  const wx = s.x - terrain.width / 2;
+  const wz = s.y - terrain.height / 2;
+  const hasRoof = s.components.includes('roof') || s.components.includes('wall') || s.components.includes('support');
+  const isStorage = s.components.includes('storage');
 
-    if (hasRoof) {
-      return <primitive object={cloned} position={[wx, gy, wz]} scale={[0.85, 0.85, 0.85]} />;
-    }
-
-    return (
-      <group position={[wx, gy + 0.22, wz]}>
-        <mesh castShadow receiveShadow>
-          <boxGeometry args={[0.72, isStorage ? 0.5 : 0.25, 0.72]} />
-          <meshStandardMaterial color={isStorage ? '#F59E0B' : '#38BDF8'} roughness={0.55} metalness={0.18} />
-        </mesh>
-      </group>
-    );
+  if (isTemple) {
+    return <primitive object={cloned} position={[wx, gy, wz]} scale={[1.05, 1.05, 1.05]} />;
   }
-);
+
+  if (hasRoof) {
+    return <primitive object={cloned} position={[wx, gy, wz]} scale={[0.85, 0.85, 0.85]} />;
+  }
+
+  return (
+    <group position={[wx, gy + 0.22, wz]}>
+      <mesh castShadow receiveShadow>
+        <boxGeometry args={[0.72, isStorage ? 0.5 : 0.25, 0.72]} />
+        <meshStandardMaterial color={isStorage ? '#F59E0B' : '#38BDF8'} roughness={0.55} metalness={0.18} />
+      </mesh>
+    </group>
+  );
+});
 
 const StructuresLayer: React.FC<{ structures: StructureItem[]; terrain: TerrainPayload }> = React.memo(
   ({ structures, terrain }) => {
     const shelterGltf = useGLTF('/models/prop_shelter.glb');
+    const templeGltf = useGLTF('/models/prop_temple.glb');
     return (
       <group>
         {structures.slice(0, 200).map((s) => (
-          <ShelterInstance key={s.structure_id} s={s} terrain={terrain} shelterScene={shelterGltf.scene} />
+          <ShelterInstance
+            key={s.structure_id}
+            s={s}
+            terrain={terrain}
+            shelterScene={shelterGltf.scene}
+            templeScene={templeGltf.scene}
+          />
         ))}
       </group>
     );
@@ -740,6 +798,7 @@ const WrathVfxItem: React.FC<{ vfx: VfxEvent; terrain: TerrainPayload }> = React
     inferno: '#EF4444',
     flood: '#0EA5E9',
     plague_nova: '#E11D48',
+    magic_cast: '#22D3EE',
   };
   const col = colorMap[vfx.kind] || '#F97316';
 
@@ -854,29 +913,35 @@ const CommunitiesAndHazardsLayer: React.FC<{
 };
 
 const CameraRig: React.FC<{
-  focusTarget: THREE.Vector3 | null;
+  focusRequest: { x: number; y: number; seq: number } | null;
+  terrain: TerrainPayload;
   controlsRef: React.RefObject<any>;
-}> = ({ focusTarget, controlsRef }) => {
+  animatingRef: React.MutableRefObject<boolean>;
+}> = ({ focusRequest, terrain, controlsRef, animatingRef }) => {
   const { camera } = useThree();
-  const animating = useRef(false);
+  const lastSeq = useRef<number>(0);
   const desiredCam = useRef(new THREE.Vector3());
   const desiredTarget = useRef(new THREE.Vector3());
 
   useEffect(() => {
-    if (focusTarget) {
-      desiredTarget.current.copy(focusTarget);
-      desiredCam.current.set(focusTarget.x + 5.2, focusTarget.y + 4.8, focusTarget.z + 6.2);
-      animating.current = true;
+    if (focusRequest && focusRequest.seq !== lastSeq.current) {
+      lastSeq.current = focusRequest.seq;
+      const gy = getGroundY(terrain, focusRequest.x, focusRequest.y);
+      const wx = focusRequest.x - terrain.width / 2;
+      const wz = focusRequest.y - terrain.height / 2;
+      desiredTarget.current.set(wx, gy + 0.5, wz);
+      desiredCam.current.set(wx + 5.2, gy + 5.4, wz + 6.2);
+      animatingRef.current = true;
     }
-  }, [focusTarget]);
+  }, [focusRequest?.seq]);
 
   useFrame(() => {
-    if (!animating.current || !controlsRef.current) return;
-    camera.position.lerp(desiredCam.current, 0.12);
-    controlsRef.current.target.lerp(desiredTarget.current, 0.14);
+    if (!animatingRef.current || !controlsRef.current) return;
+    camera.position.lerp(desiredCam.current, 0.14);
+    controlsRef.current.target.lerp(desiredTarget.current, 0.16);
     controlsRef.current.update();
-    if (camera.position.distanceTo(desiredCam.current) < 0.25) {
-      animating.current = false;
+    if (camera.position.distanceTo(desiredCam.current) < 0.35) {
+      animatingRef.current = false;
     }
   });
 
@@ -896,7 +961,7 @@ export interface WorldCanvas25DProps {
   selectedOrganismId: string | null;
   selectedZone: { x: number; y: number; radius: number } | null;
   godMode: boolean;
-  focusTriggerPos?: { x: number; y: number } | null;
+  focusTriggerPos?: { x: number; y: number; seq: number } | null;
   onSelectOrganism: (id: string) => void;
   onSelectZone?: (x: number, y: number) => void;
 }
@@ -919,14 +984,9 @@ export const WorldCanvas25D: React.FC<WorldCanvas25DProps> = ({
   onSelectZone,
 }) => {
   const controlsRef = useRef<any>(null);
-  const [focusVec, setFocusVec] = React.useState<THREE.Vector3 | null>(null);
-
-  useEffect(() => {
-    if (focusTriggerPos && terrain) {
-      const gy = getGroundY(terrain, focusTriggerPos.x, focusTriggerPos.y);
-      setFocusVec(new THREE.Vector3(focusTriggerPos.x - terrain.width / 2, gy + 0.5, focusTriggerPos.y - terrain.height / 2));
-    }
-  }, [focusTriggerPos, terrain]);
+  const animatingRef = useRef(false);
+  const [clickFocus, setClickFocus] = React.useState<{ x: number; y: number; seq: number } | null>(null);
+  const activeFocus = clickFocus && (!focusTriggerPos || clickFocus.seq > focusTriggerPos.seq) ? clickFocus : focusTriggerPos || null;
 
   if (!terrain) {
     return (
@@ -974,7 +1034,13 @@ export const WorldCanvas25D: React.FC<WorldCanvas25DProps> = ({
             terrain={terrain}
             selectedId={selectedOrganismId}
             onSelectOrganism={onSelectOrganism}
-            onFocusPosition={(v) => setFocusVec(v)}
+            onFocusPosition={(v) =>
+              setClickFocus({
+                x: v.x + terrain.width / 2,
+                y: v.z + terrain.height / 2,
+                seq: Date.now(),
+              })
+            }
           />
         </Suspense>
 
@@ -991,8 +1057,16 @@ export const WorldCanvas25D: React.FC<WorldCanvas25DProps> = ({
           maxPolarAngle={Math.PI / 2.12}
           minDistance={2.2}
           maxDistance={120}
+          onStart={() => {
+            animatingRef.current = false;
+          }}
         />
-        <CameraRig focusTarget={focusVec} controlsRef={controlsRef} />
+        <CameraRig
+          focusRequest={activeFocus}
+          terrain={terrain}
+          controlsRef={controlsRef}
+          animatingRef={animatingRef}
+        />
       </Canvas>
     </div>
   );

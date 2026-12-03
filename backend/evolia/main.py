@@ -66,6 +66,11 @@ class CreateWorldRequest(BaseModel):
 
 class SpeedUpdateRequest(BaseModel):
     ticks_per_second: float = Field(ge=0.5, le=30.0)
+    adaptive_speed: Optional[bool] = None
+
+
+class PrayerAnswerRequest(BaseModel):
+    decision: str = Field(default="grant")  # grant | reject
 
 
 class StepRequest(BaseModel):
@@ -208,7 +213,37 @@ def step_sim(req: StepRequest) -> Dict[str, Any]:
 def set_speed(req: SpeedUpdateRequest) -> Dict[str, Any]:
     world = sim_manager.get_active_world()
     world.config.ticks_per_second = req.ticks_per_second
-    return {"ticks_per_second": world.config.ticks_per_second}
+    if req.adaptive_speed is not None:
+        world.config.adaptive_speed = req.adaptive_speed
+    return {"ticks_per_second": world.config.ticks_per_second, "adaptive_speed": getattr(world.config, "adaptive_speed", True)}
+
+
+@app.post("/api/prayers/{prayer_id}/answer")
+def answer_prayer(prayer_id: str, req: PrayerAnswerRequest) -> Dict[str, Any]:
+    world = sim_manager.get_active_world()
+    prayers = getattr(world, "prayers_log", [])
+    target_prayer = next((p for p in prayers if p["prayer_id"] == prayer_id), None)
+    if target_prayer is None:
+        raise HTTPException(status_code=404, detail="Prayer not found")
+    target_prayer["answered"] = True
+    actions = build_god_mode_actions(world)
+    if req.decision == "grant":
+        res = actions["cast_boon"]({
+            "boon": target_prayer["requested_boon"],
+            "organism_id": target_prayer["organism_id"],
+            "x": target_prayer["x"],
+            "y": target_prayer["y"],
+        })
+    else:
+        res = actions["invoke_wrath"]({
+            "kind": "lightning_bolt",
+            "organism_id": target_prayer["organism_id"],
+            "x": target_prayer["x"],
+            "y": target_prayer["y"],
+            "radius": 4.0,
+            "severity": 0.65,
+        })
+    return {"status": req.decision, "prayer": target_prayer, "result": res, "frame": world.live_frame_payload()}
 
 
 @app.post("/api/simulation/snapshot")

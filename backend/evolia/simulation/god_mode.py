@@ -600,6 +600,43 @@ def build_god_mode_actions(world: SimulationWorld) -> Dict[str, Callable[[Dict[s
                 "vfx": vfx_obj,
             }
 
+    def spawn_temple(args: Dict[str, Any]) -> Dict[str, Any]:
+        """Manifest a Sacred Temple / Shrine where organisms gather to worship and request Boons."""
+        cx = int(_clamp(float(args.get("x", world.terrain.width // 2)), 0, world.terrain.width - 1))
+        cy = int(_clamp(float(args.get("y", world.terrain.height // 2)), 0, world.terrain.height - 1))
+        with world._lock:
+            living = world.living_organisms()
+            builder = living[0] if living else None
+            inv_bag = {"stone": 5.0, "minerals": 5.0, "wood": 5.0, "organic": 5.0}
+            res = world.construction.attempt_experiment_or_construct(
+                tick=world.tick,
+                organism_id=builder.organism_id if builder else "creator",
+                species_id=builder.species_id if builder else "sp-001",
+                generation=builder.generation if builder else 0,
+                x=cx,
+                y=cy,
+                inventory=inv_bag,
+                known_blueprints=builder.known_blueprints if builder else [],
+                building_efficiency=1.8,
+                preferred_material="minerals",
+                problem="sacred_sanctuary",
+                rng=world.rng,
+                is_experiment=True,
+            )
+            if not hasattr(world, "active_vfx"):
+                world.active_vfx = []
+            world.active_vfx.append({
+                "vfx_id": f"temple-{world.tick}",
+                "kind": "magic_cast",
+                "x": cx,
+                "y": cy,
+                "radius": 6.0,
+                "tick": world.tick,
+                "duration": 12,
+            })
+            world._log_event("god_mode", f"Sacred Temple Shrine erected at ({cx}, {cy}).")
+            return {"status": "ok", "x": cx, "y": cy, "structure": res[0].to_dict() if res else None}
+
     return {
         "sculpt_terrain": sculpt_terrain,
         "spawn_resources": spawn_resources,
@@ -612,6 +649,7 @@ def build_god_mode_actions(world: SimulationWorld) -> Dict[str, Callable[[Dict[s
         "cast_boon": cast_boon,
         "cast_bane": cast_bane,
         "invoke_wrath": invoke_wrath,
+        "spawn_temple": spawn_temple,
     }
 
 
@@ -809,6 +847,17 @@ GOD_TOOL_DECLARATIONS = [
             "required": ["kind"],
         },
     },
+    {
+        "name": "spawn_temple",
+        "description": "Erect a Sacred Temple Shrine at (x, y) where organisms worship and pray for Boons.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number"},
+                "y": {"type": "number"},
+            },
+        },
+    },
 ]
 
 GOD_SYSTEM_INSTRUCTION = """You are the EVOLIA God Mode Executive Interface.
@@ -827,95 +876,106 @@ def _execute_local_god_command(
     zone_radius: float,
     selected_org_id: Optional[str],
 ) -> List[Dict[str, Any]]:
-    """Deterministic multi-intent parser guaranteeing God commands execute cleanly even offline."""
+    """Compound multi-clause natural-language parser handling any combination of simultaneous intents."""
     import re
 
-    txt = command.lower()
+    raw_clauses = re.split(r"\b(?:and|while|at the same time|then|plus)\b|[,;]", command.lower())
+    clauses = [c.strip() for c in raw_clauses if c.strip()] or [command.lower()]
     executed: List[Dict[str, Any]] = []
-
-    # Extract explicit coordinates (x, y) if mentioned, otherwise use active selected zone
-    m_xy = re.search(r"\b(\d{1,2})\s*[, ]\s*(\d{1,2})\b", txt)
-    cx = int(_clamp(int(m_xy.group(1)), 0, world.terrain.width - 1)) if m_xy else zone_x
-    cy = int(_clamp(int(m_xy.group(2)), 0, world.terrain.height - 1)) if m_xy else zone_y
-    rad = zone_radius
-
-    m_org = re.search(r"\borg-\d{5}\b", txt)
-    target_org = m_org.group(0) if m_org else (selected_org_id if ("selected" in txt or "this organism" in txt or "this creature" in txt) else None)
-    scope_target = target_org or ("all" if any(w in txt for w in ("all", "everyone", "everywhere", "entire", "universe", "world")) else "region")
 
     def run_act(tool: str, args: Dict[str, Any]) -> None:
         res = god_handlers[tool](args)
         executed.append({"tool": tool, "args": args, "result": res})
 
-    # 1. Wrath & Disasters
-    if any(w in txt for w in ("meteor", "asteroid", "impact")):
-        run_act("invoke_wrath", {"kind": "meteor_strike", "x": cx, "y": cy, "radius": rad, "severity": 0.95, "organism_id": target_org or ""})
-    if any(w in txt for w in ("lightning", "thunder", "bolt", "zap")):
-        run_act("invoke_wrath", {"kind": "lightning_bolt", "x": cx, "y": cy, "radius": rad, "severity": 0.95, "organism_id": target_org or ""})
-    if any(w in txt for w in ("quake", "earthquake", "shake", "shatter")):
-        run_act("invoke_wrath", {"kind": "earthquake", "x": cx, "y": cy, "radius": rad, "severity": 0.9})
-    if any(w in txt for w in ("volcano", "inferno", "lava", "erupt", "burn", "fire")):
-        run_act("invoke_wrath", {"kind": "inferno", "x": cx, "y": cy, "radius": rad, "severity": 0.95})
-    if any(w in txt for w in ("flood", "tsunami", "deluge", "tidal")):
-        run_act("invoke_wrath", {"kind": "flood", "x": cx, "y": cy, "radius": rad, "severity": 0.9})
-    if any(w in txt for w in ("plague", "pestilence", "virus", "disease", "blight")):
-        run_act("invoke_wrath", {"kind": "plague_nova", "x": cx, "y": cy, "radius": rad, "severity": 0.9})
-    if any(w in txt for w in ("smite", "destroy", "kill", "obliterate", "wipe")) and not executed:
-        run_act("invoke_wrath", {"kind": "smite", "x": cx, "y": cy, "radius": rad, "organism_id": target_org or ""})
+    for txt in clauses:
+        m_xy = re.search(r"\b(\d{1,2})\s*[, ]\s*(\d{1,2})\b", txt)
+        cx = int(_clamp(int(m_xy.group(1)), 0, world.terrain.width - 1)) if m_xy else zone_x
+        cy = int(_clamp(int(m_xy.group(2)), 0, world.terrain.height - 1)) if m_xy else zone_y
+        is_entire = any(w in txt for w in ("entire", "entirety", "everything", "whole world", "all land", "everywhere"))
+        rad = 22.0 if is_entire else zone_radius
 
-    # 2. Boons & Banes
-    if any(w in txt for w in ("vitality", "heal", "bless", "bloom", "abundance", "energize", "revive", "boon")):
-        run_act("cast_boon", {"boon": "vitality", "organism_id": scope_target, "x": cx, "y": cy, "radius": rad})
-    if any(w in txt for w in ("genius", "smart", "intelligent", "wisdom", "illuminate", "curious")):
-        run_act("cast_boon", {"boon": "genius", "organism_id": scope_target, "x": cx, "y": cy, "radius": rad})
-    if any(w in txt for w in ("harmony", "peace", "love", "fertile", "reproduce", "baby")):
-        run_act("cast_boon", {"boon": "harmony", "organism_id": scope_target, "x": cx, "y": cy, "radius": rad})
-    if any(w in txt for w in ("mastercraft", "build", "shelter", "construct", "craft", "invent")):
-        if target_org:
-            run_act("control_brain_and_mind", {"organism_id": target_org, "forced_action": "construct"})
-        else:
-            run_act("cast_boon", {"boon": "mastercraft", "organism_id": scope_target, "x": cx, "y": cy, "radius": rad})
-    if any(w in txt for w in ("famine", "starve", "drought")):
-        run_act("cast_bane", {"bane": "famine", "organism_id": scope_target, "x": cx, "y": cy, "radius": rad})
-    if any(w in txt for w in ("discord", "madness", "chaos", "fight", "war")):
-        run_act("cast_bane", {"bane": "discord", "organism_id": scope_target, "x": cx, "y": cy, "radius": rad})
+        m_org = re.search(r"\borg-\d{5}\b", txt)
+        target_org = m_org.group(0) if m_org else (selected_org_id if ("selected" in txt or "this organism" in txt or "this creature" in txt) else None)
+        scope_target = target_org or ("all" if any(w in txt for w in ("all", "everyone", "everywhere", "people", "beings", "organisms", "entire", "universe", "world")) else "region")
 
-    # 3. Evolutionary Posture / Human Uplift / Spawn
-    if any(w in txt for w in ("upright", "human", "sapient", "evolve", "uplift", "ascend", "stand", "stage 4", "stage 3")):
-        st = 4 if any(w in txt for w in ("4", "sapient", "human", "upright", "straight")) else 3
-        if any(w in txt for w in ("spawn", "create", "add", "summon")):
-            m_cnt = re.search(r"\b(\d{1,2})\b", txt)
-            cnt = int(m_cnt.group(1)) if m_cnt and int(m_cnt.group(1)) <= 30 else 6
-            run_act("spawn_organisms", {"x": cx, "y": cy, "count": cnt, "evo_stage": st, "new_species": True})
-        else:
+        # 1. Wrath & Land Destruction
+        if any(w in txt for w in ("meteor", "asteroid", "impact", "blow")):
+            run_act("invoke_wrath", {"kind": "meteor_strike", "x": cx, "y": cy, "radius": rad, "severity": 0.95, "organism_id": target_org or ""})
+        if any(w in txt for w in ("lightning", "thunder", "bolt", "zap")):
+            run_act("invoke_wrath", {"kind": "lightning_bolt", "x": cx, "y": cy, "radius": rad, "severity": 0.95, "organism_id": target_org or ""})
+        if any(w in txt for w in ("quake", "earthquake", "shake", "shatter", "destroy the land", "destroy land", "cataclysm")):
+            run_act("invoke_wrath", {"kind": "earthquake", "x": cx, "y": cy, "radius": rad, "severity": 0.95})
+        if any(w in txt for w in ("volcano", "inferno", "lava", "erupt", "burn", "fire")):
+            run_act("invoke_wrath", {"kind": "inferno", "x": cx, "y": cy, "radius": rad, "severity": 0.95})
+        if any(w in txt for w in ("flood", "tsunami", "deluge", "tidal")):
+            run_act("invoke_wrath", {"kind": "flood", "x": cx, "y": cy, "radius": rad, "severity": 0.9})
+        if any(w in txt for w in ("plague", "pestilence", "virus", "disease", "blight")):
+            run_act("invoke_wrath", {"kind": "plague_nova", "x": cx, "y": cy, "radius": rad, "severity": 0.9})
+        if any(w in txt for w in ("smite", "destroy", "kill", "obliterate", "wipe")) and not any(w in txt for w in ("land", "quake", "meteor", "fire", "flood", "plague")):
+            run_act("invoke_wrath", {"kind": "smite", "x": cx, "y": cy, "radius": rad, "organism_id": target_org or ""})
+
+        # 2. Temple / Worship / Magic
+        if any(w in txt for w in ("temple", "shrine", "altar", "sanctuary")):
+            run_act("spawn_temple", {"x": cx, "y": cy})
+        if any(w in txt for w in ("worship", "pray", "prayer")):
+            run_act("control_brain_and_mind", {"organism_id": scope_target, "forced_action": "worship"})
+        if any(w in txt for w in ("magic", "arcane", "spell", "wizard", "sorcery", "mana")):
+            run_act("control_brain_and_mind", {"organism_id": scope_target, "forced_action": "channel_magic", "emotions": {"curiosity": 0.95, "excitement": 0.9}})
+
+        # 3. Boons & Banes & Collective Harmony
+        if any(w in txt for w in ("vitality", "heal", "bless", "bloom", "abundance", "energize", "revive", "boon")):
+            run_act("cast_boon", {"boon": "vitality", "organism_id": scope_target, "x": cx, "y": cy, "radius": rad})
+        if any(w in txt for w in ("genius", "smart", "intelligent", "wisdom", "illuminate", "curious")):
+            run_act("cast_boon", {"boon": "genius", "organism_id": scope_target, "x": cx, "y": cy, "radius": rad})
+        if any(w in txt for w in ("harmony", "peace", "love", "cooperate", "fertile", "reproduce", "baby", "unite")):
+            run_act("cast_boon", {"boon": "harmony", "organism_id": scope_target, "x": cx, "y": cy, "radius": rad})
+            run_act("control_brain_and_mind", {"organism_id": scope_target, "forced_action": "cooperate"})
+        if any(w in txt for w in ("mastercraft", "build", "shelter", "construct", "craft", "invent")):
+            if target_org:
+                run_act("control_brain_and_mind", {"organism_id": target_org, "forced_action": "construct"})
+            else:
+                run_act("cast_boon", {"boon": "mastercraft", "organism_id": scope_target, "x": cx, "y": cy, "radius": rad})
+        if any(w in txt for w in ("famine", "starve", "drought")):
+            run_act("cast_bane", {"bane": "famine", "organism_id": scope_target, "x": cx, "y": cy, "radius": rad})
+        if any(w in txt for w in ("discord", "madness", "chaos", "fight", "war")):
+            run_act("cast_bane", {"bane": "discord", "organism_id": scope_target, "x": cx, "y": cy, "radius": rad})
+
+        # 4. Posture / Spawn
+        if any(w in txt for w in ("upright", "human", "sapient", "evolve", "uplift", "ascend", "stand", "stage 4", "stage 3")):
+            st = 4 if any(w in txt for w in ("4", "sapient", "human", "upright", "straight")) else 3
+            if any(w in txt for w in ("spawn", "create", "add", "summon")):
+                m_cnt = re.search(r"\b(\d{1,2})\b", txt)
+                cnt = int(m_cnt.group(1)) if m_cnt and int(m_cnt.group(1)) <= 30 else 6
+                run_act("spawn_organisms", {"x": cx, "y": cy, "count": cnt, "evo_stage": st, "new_species": True})
+            else:
+                run_act("control_bones_and_posture", {"organism_id": scope_target, "evo_stage": st})
+        elif any(w in txt for w in ("monkey", "primate", "hunched", "quadruped", "stage 0", "stage 1", "stage 2")):
+            st = 0 if "0" in txt or "quadruped" in txt else (1 if "1" in txt or "monkey" in txt or "primate" in txt else 2)
             run_act("control_bones_and_posture", {"organism_id": scope_target, "evo_stage": st})
-    elif any(w in txt for w in ("monkey", "primate", "hunched", "quadruped", "stage 0", "stage 1", "stage 2")):
-        st = 0 if "0" in txt or "quadruped" in txt else (1 if "1" in txt or "monkey" in txt or "primate" in txt else 2)
-        run_act("control_bones_and_posture", {"organism_id": scope_target, "evo_stage": st})
-    elif any(w in txt for w in ("spawn", "summon", "create")) and any(w in txt for w in ("creature", "organism", "life", "species", "being")):
-        run_act("spawn_organisms", {"x": cx, "y": cy, "count": 6, "new_species": True})
+        elif any(w in txt for w in ("spawn", "summon", "create")) and any(w in txt for w in ("creature", "organism", "life", "species", "being", "people")):
+            run_act("spawn_organisms", {"x": cx, "y": cy, "count": 6, "new_species": True})
 
-    # 4. Terrain & Resources
-    if any(w in txt for w in ("forest", "tree", "trees", "woods")):
-        run_act("sculpt_terrain", {"x": cx, "y": cy, "radius": rad, "biome": "forest", "elevation_delta": 0.04})
-    if any(w in txt for w in ("mountain", "peak", "hill", "raise")):
-        run_act("sculpt_terrain", {"x": cx, "y": cy, "radius": rad, "biome": "mountain", "elevation_delta": 0.25})
-    if any(w in txt for w in ("lake", "water", "river", "ocean")):
-        run_act("sculpt_terrain", {"x": cx, "y": cy, "radius": rad, "biome": "water", "elevation_delta": -0.25})
-    if any(w in txt for w in ("food", "berry", "berries", "fruit", "grove")):
-        run_act("spawn_resources", {"kind": "food", "x": cx, "y": cy, "radius": rad, "amount": 6.0})
-    if any(w in txt for w in ("crystal", "mineral", "minerals", "gem")):
-        run_act("spawn_resources", {"kind": "minerals", "x": cx, "y": cy, "radius": rad, "amount": 6.0})
-    if any(w in txt for w in ("stone", "rock", "boulder")):
-        run_act("spawn_resources", {"kind": "stone", "x": cx, "y": cy, "radius": rad, "amount": 6.0})
+        # 5. Terrain & Resources
+        if any(w in txt for w in ("forest", "tree", "trees", "woods")):
+            run_act("sculpt_terrain", {"x": cx, "y": cy, "radius": rad, "biome": "forest", "elevation_delta": 0.04})
+        if any(w in txt for w in ("mountain", "peak", "hill", "raise")):
+            run_act("sculpt_terrain", {"x": cx, "y": cy, "radius": rad, "biome": "mountain", "elevation_delta": 0.25})
+        if any(w in txt for w in ("lake", "water", "river", "ocean")):
+            run_act("sculpt_terrain", {"x": cx, "y": cy, "radius": rad, "biome": "water", "elevation_delta": -0.25})
+        if any(w in txt for w in ("food", "berry", "berries", "fruit", "grove")):
+            run_act("spawn_resources", {"kind": "food", "x": cx, "y": cy, "radius": rad, "amount": 6.0})
+        if any(w in txt for w in ("crystal", "mineral", "minerals", "gem")):
+            run_act("spawn_resources", {"kind": "minerals", "x": cx, "y": cy, "radius": rad, "amount": 6.0})
+        if any(w in txt for w in ("stone", "rock", "boulder")):
+            run_act("spawn_resources", {"kind": "stone", "x": cx, "y": cy, "radius": rad, "amount": 6.0})
 
-    # 5. Climate & Rules
-    if "winter" in txt or "freeze" in txt or "cold" in txt:
-        run_act("set_climate", {"global_temp": 0.12, "season_name": "Winter"})
-    elif "summer" in txt or "heat" in txt or "hot" in txt:
-        run_act("set_climate", {"global_temp": 0.90, "season_name": "Summer"})
-    if "rain" in txt or "storm" in txt:
-        run_act("set_climate", {"rainfall": 0.92, "humidity": 0.92})
+        # 6. Climate
+        if "winter" in txt or "freeze" in txt or "cold" in txt:
+            run_act("set_climate", {"global_temp": 0.12, "season_name": "Winter"})
+        elif "summer" in txt or "heat" in txt or "hot" in txt:
+            run_act("set_climate", {"global_temp": 0.90, "season_name": "Summer"})
+        if "rain" in txt:
+            run_act("set_climate", {"rainfall": 0.92, "humidity": 0.92})
 
     return executed
 

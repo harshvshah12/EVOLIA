@@ -30,6 +30,9 @@ ACTIONS: Tuple[str, ...] = (
     "repair",        # 13: repair nearby damaged structure
     "experiment",    # 14: test new blueprint / material combination
     "reproduce",     # 15: spawn offspring when energy & fertility allow
+    "worship",       # 16: gather at temple/shrine & pray for divine boon
+    "channel_magic", # 17: manifest unscripted arcane energy resonance
+    "transcend",     # 18: break limits, reshape environment or self-evolve
 )
 NUM_ACTIONS = len(ACTIONS)
 ACTION_TO_IDX = {a: i for i, a in enumerate(ACTIONS)}

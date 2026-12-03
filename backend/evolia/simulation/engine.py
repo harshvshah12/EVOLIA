@@ -45,7 +45,8 @@ class SimulationConfig:
     construction_enabled: bool = True
     social_learning_enabled: bool = True
     enable_hazards: bool = True
-    ticks_per_second: float = 6.0
+    ticks_per_second: float = 10.0
+    adaptive_speed: bool = True
     snapshot_interval: int = 50
 
 
@@ -119,6 +120,8 @@ class SimulationWorld:
         self.pending_db_events: List[Dict[str, Any]] = []
         self.metrics_history: List[Dict[str, Any]] = []
         self.active_vfx: List[Dict[str, Any]] = []  # Short-lived 3D animations (meteor, lightning, quake, etc.)
+        self.prayers_log: List[Dict[str, Any]] = []
+        self.magic_events_count: int = 0
         self.terrain_version: int = 1
 
         self._org_counter = 0
@@ -381,10 +384,17 @@ class SimulationWorld:
 
             # Action selection via PyTorch EvoliaBrain + affective modulation (or divine forced_action override)
             action_bias = org.emotions.action_bias_vector()
-            # Natural ecological drive: creatures holding surplus building materials feel subtle pull to construct/experiment
-            if (org.inventory["wood"] + org.inventory["stone"]) >= 1.3 and org.energy > 40.0:
-                action_bias[12] += 0.55 + 0.35 * org.genome.genes["building_efficiency"]
-                action_bias[14] += 0.45 * org.genome.genes["experimentation_drive"]
+            # Natural ecological drive: creatures holding surplus materials construct/invent; curious ones may build shrines
+            if (org.inventory["wood"] + org.inventory["stone"]) >= 1.2 and org.energy > 38.0:
+                action_bias[12] += 0.65 + 0.35 * org.genome.genes["building_efficiency"]
+                action_bias[14] += 0.50 * org.genome.genes["experimentation_drive"]
+            # Nearby temple strongly invites worship
+            near_temple = any(
+                "temple" in st.components and ((st.x - org.x) ** 2 + (st.y - org.y) ** 2) <= 25.0
+                for st in self.construction.structures.values()
+            )
+            if near_temple:
+                action_bias[16] += 1.45  # worship at shrine
             explore_eps = org.emotions.exploration_modifier() * (0.5 + 0.5 * org.genome.genes["exploration_tendency"])
             if getattr(org, "forced_action", None) in ACTIONS:
                 from ..intelligence.brain import ACTION_TO_IDX
@@ -638,6 +648,8 @@ class SimulationWorld:
                         problem = "subterranean_extraction"
                     elif org.inventory["food"] > 2.5:
                         problem = "food_preservation"
+                    elif len(neighbors) >= 3 and org.inventory["minerals"] >= 0.4:
+                        problem = "sacred_sanctuary"
                     elif len(neighbors) > 2:
                         problem = "perimeter_defense"
                     else:
@@ -782,6 +794,133 @@ class SimulationWorld:
                 else:
                     reward -= 0.05
 
+            elif action_name == "worship":
+                # Pray at nearby Temple/Shrine (or skyward) requesting a Boon based on actual need
+                if org.health < 60.0 or org.energy < 40.0:
+                    req_boon = "vitality"
+                    reason = "Weakness and hunger — seeking Creator's restoration"
+                elif org.emotions.stress > 0.55 or org.emotions.fear > 0.5:
+                    req_boon = "harmony"
+                    reason = "Fear and turmoil — praying for peace and protection"
+                elif org.structures_built > 0:
+                    req_boon = "mastercraft"
+                    reason = "Seeking materials and inspiration to build"
+                elif org.emotions.curiosity > 0.6:
+                    req_boon = "ascension"
+                    reason = "Aspiring toward higher evolutionary form"
+                else:
+                    req_boon = "genius"
+                    reason = "Seeking deeper insight and wisdom"
+
+                org.emotions.fear = max(0.0, org.emotions.fear - 0.12)
+                org.emotions.satisfaction = min(1.0, org.emotions.satisfaction + 0.15)
+                if near_temple:
+                    org.emotions.attachment = min(1.0, org.emotions.attachment + 0.12)
+                    reward += 0.30
+                else:
+                    reward += 0.14
+
+                if not hasattr(self, "prayers_log"):
+                    self.prayers_log = []
+                # Record prayer without duplicates every tick
+                if not self.prayers_log or (self.tick - self.prayers_log[-1]["tick"]) >= 3:
+                    p_obj = {
+                        "prayer_id": f"pray-{self.tick}-{org.organism_id}",
+                        "tick": self.tick,
+                        "organism_id": org.organism_id,
+                        "species_id": org.species_id,
+                        "requested_boon": req_boon,
+                        "reason": reason,
+                        "at_temple": near_temple,
+                        "x": round(org.x, 1),
+                        "y": round(org.y, 1),
+                        "answered": False,
+                    }
+                    self.prayers_log.append(p_obj)
+                    if len(self.prayers_log) > 40:
+                        self.prayers_log.pop(0)
+                    org.add_lifetime_event(self.tick, "worship", f"Prayed for Boon of {req_boon}: {reason}")
+
+            elif action_name == "channel_magic":
+                # Open-ended unconstrained arcane synthesis driven by neural weights & skills
+                org.skills["arcane"] = min(3.0, org.skills.get("arcane", 0.05) + 0.06)
+                org.arcane_energy = min(100.0, getattr(org, "arcane_energy", 0.0) + 12.0 + 10.0 * org.skills["arcane"])
+                if org.arcane_energy >= 28.0 and org.energy > 30.0:
+                    org.arcane_energy -= 25.0
+                    org.energy -= 4.0
+                    org.magic_discoveries = getattr(org, "magic_discoveries", 0) + 1
+                    self.magic_events_count = getattr(self, "magic_events_count", 0) + 1
+                    discovered_novelty = True
+
+                    # Manifest emergent phenomenon selected from organism's neural resonance + state
+                    roll = float(abs(obs[17] + obs[18] + self.rng.random())) % 4.0
+                    if roll < 1.0:
+                        # Arcane Bloom: regenerate food & clear contamination/disease in radius 4
+                        for dy in range(-3, 4):
+                            for dx in range(-3, 4):
+                                nx, ny = int(np.clip(tx + dx, 0, self.terrain.width - 1)), int(np.clip(ty + dy, 0, self.terrain.height - 1))
+                                self.env.resources["food"][ny, nx] = min(12.0, float(self.env.resources["food"][ny, nx]) + 1.8)
+                                self.env.contamination[ny, nx] *= 0.2
+                                self.env.disease_load[ny, nx] *= 0.2
+                        effect_desc = f"{org.organism_id} channeled Arcane Bloom, purifying and blooming sector ({tx}, {ty})!"
+                    elif roll < 2.0:
+                        # Telepathic Surge: boost nearby kin energy, curiosity, and share blueprints
+                        for nb in neighbors[:6]:
+                            nb.energy = min(nb.max_energy, nb.energy + 12.0)
+                            nb.emotions.curiosity = min(1.0, nb.emotions.curiosity + 0.2)
+                            for bp in org.known_blueprints:
+                                if bp not in nb.known_blueprints:
+                                    nb.known_blueprints.append(bp)
+                        effect_desc = f"{org.organism_id} unleashed a Telepathic Pulse across {len(neighbors[:6])} kin!"
+                    elif roll < 3.0:
+                        # Alchemical Transmutation: manifest rare minerals & energy
+                        org.inventory["minerals"] += 1.5
+                        org.inventory["stone"] += 1.2
+                        org.energy = min(org.max_energy, org.energy + 18.0)
+                        effect_desc = f"{org.organism_id} transmuted ambient matter into crystals and pure energy!"
+                    else:
+                        # Spontaneous Shrine / Sanctuary manifestation if tile open
+                        if (tx, ty) not in self.construction.tile_index:
+                            org.inventory["stone"] += 1.5
+                            org.inventory["minerals"] += 0.8
+                            org.inventory["wood"] += 0.8
+                            self.construction.attempt_experiment_or_construct(
+                                tick=self.tick, organism_id=org.organism_id, species_id=org.species_id,
+                                generation=org.generation, x=tx, y=ty, inventory=org.inventory,
+                                known_blueprints=org.known_blueprints, building_efficiency=1.5,
+                                preferred_material="minerals", problem="sacred_sanctuary", rng=self.rng,
+                                community_id=org.community_id, is_experiment=True,
+                            )
+                        effect_desc = f"{org.organism_id} manifested an arcane Sacred Sanctuary at ({tx}, {ty})!"
+
+                    if not hasattr(self, "active_vfx"):
+                        self.active_vfx = []
+                    self.active_vfx.append({
+                        "vfx_id": f"magic-{self.tick}-{org.organism_id}",
+                        "kind": "magic_cast",
+                        "x": tx,
+                        "y": ty,
+                        "radius": 4.5,
+                        "tick": self.tick,
+                        "duration": 10,
+                    })
+                    org.add_lifetime_event(self.tick, "magic", effect_desc)
+                    self._log_event("magic", effect_desc, subject_id=org.organism_id)
+                    reward += 0.75
+                else:
+                    reward += 0.15
+
+            elif action_name == "transcend":
+                # Autonomous self-evolution beyond baseline constraints
+                org.skills["innovation"] = min(3.0, org.skills["innovation"] + 0.08)
+                org.genome.genes["energy_efficiency"] = min(1.8, org.genome.genes["energy_efficiency"] + 0.04)
+                org.genome.genes["sensory_range"] = min(11.0, org.genome.genes["sensory_range"] + 0.15)
+                if org.intelligence_score > 0.45 and org.evo_stage < 4:
+                    cur_s = org.evo_stage_override if org.evo_stage_override is not None else org.evo_stage
+                    org.evo_stage_override = min(4, cur_s + 1)
+                    org.add_lifetime_event(self.tick, "transcend", f"Autonomously ascended evolutionary stage to S{org.evo_stage_override}!")
+                reward += 0.45
+
             # Apply environmental damage mitigated by shelter
             if hazard_dmg > 0.01:
                 effective_dmg = max(0.0, hazard_dmg * (1.0 - 0.75 * total_shelter))
@@ -793,7 +932,7 @@ class SimulationWorld:
                         if sh_struct.invention_id in self.construction.inventions:
                             self.construction.inventions[sh_struct.invention_id].record_utility_feedback(0.85)
 
-            # Starvation / dehydration / senescence penalties
+            # Starvation / dehydration penalties (no arbitrary age elimination; organisms live by their own adaptation)
             if org.energy <= 0.0:
                 org.energy = 0.0
                 org.health -= 8.0
@@ -801,8 +940,6 @@ class SimulationWorld:
             if org.hydration <= 0.0:
                 org.health -= 4.5
                 reward -= 0.3
-            if org.age > 340:
-                org.health -= (org.age - 340) * 0.12
 
             # Update affective state
             nearby_threats = sum(
@@ -822,7 +959,8 @@ class SimulationWorld:
                 discovered_novelty=discovered_novelty,
             )
 
-            # Record memory & RL update
+            # Record memory, live inner thought & RL update
+            org.update_thought(action_name, biome_name, hazard_dmg, near_temple)
             org.memory.record_working(self.tick, action_name, biome_name, reward)
             importance = abs(reward) + org.emotions.memory_importance_boost()
             if abs(reward) > 0.25 or discovered_novelty:
@@ -930,6 +1068,17 @@ class SimulationWorld:
         comms_m = self.comms.metrics()
         civ_m = self.civilization.summary()
 
+        total_mutations = sum(o.genome.mutation_count for o in self.organisms.values())
+        evolution_points = int(total_mutations * 3 + len(self.taxonomy.species) * 50 + gen_max * 25)
+        civilization_points = int(
+            len(self.construction.structures) * 15
+            + len(self.construction.inventions) * 40
+            + civ_m["active_communities"] * 60
+            + civ_m["total_trades"] * 10
+            + civ_m["cultural_transmissions"] * 12
+            + getattr(self, "magic_events_count", 0) * 20
+        )
+
         point = {
             "tick": self.tick,
             "population": pop,
@@ -950,6 +1099,9 @@ class SimulationWorld:
             "trade_volume": civ_m["total_trade_volume"],
             "signal_accuracy": comms_m["signal_accuracy"],
             "convention_convergence": comms_m["convention_convergence"],
+            "evolution_points": evolution_points,
+            "civilization_points": civilization_points,
+            "magic_events": getattr(self, "magic_events_count", 0),
             "tick_ms": self.last_tick_ms,
         }
         self.metrics_history.append(point)
@@ -1006,6 +1158,7 @@ class SimulationWorld:
                 "communities": coms_payload,
                 "hazards": [e.to_dict() for e in self.env.active_events],
                 "vfx": list(getattr(self, "active_vfx", [])),
+                "prayers": [p for p in getattr(self, "prayers_log", []) if not p.get("answered")][-8:],
                 "recent_events": self.events_log[-10:],
                 "food_grid": np.round(self.env.resources["food"], 1).tolist() if (self.tick % 10 == 0 or self.tick <= 2) else None,
                 "resource_items": self.env.visual_resource_items() if (self.tick % 4 == 0 or self.tick <= 2) else None,

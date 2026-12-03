@@ -47,8 +47,17 @@ export const evoliaApi = {
   pause: () => request<{ running: boolean; tick: number }>('/api/simulation/pause', { method: 'POST' }),
   resume: () => request<{ running: boolean; tick: number }>('/api/simulation/resume', { method: 'POST' }),
   step: (steps: number) => request<{ tick: number; frame: any }>('/api/simulation/step', { method: 'POST', body: JSON.stringify({ steps }) }),
-  setSpeed: (ticks_per_second: number) =>
-    request<{ ticks_per_second: number }>('/api/simulation/speed', { method: 'POST', body: JSON.stringify({ ticks_per_second }) }),
+  setSpeed: (ticks_per_second: number, adaptive_speed?: boolean) =>
+    request<{ ticks_per_second: number; adaptive_speed?: boolean }>('/api/simulation/speed', {
+      method: 'POST',
+      body: JSON.stringify({ ticks_per_second, adaptive_speed }),
+    }),
+
+  answerPrayer: (prayerId: string, decision: 'grant' | 'reject') =>
+    request<{ status: string; prayer: any; frame: any }>(`/api/prayers/${prayerId}/answer`, {
+      method: 'POST',
+      body: JSON.stringify({ decision }),
+    }),
 
   takeSnapshot: () => request<{ snapshot_id: string; tick: number }>('/api/simulation/snapshot', { method: 'POST' }),
   listSnapshots: () => request<{ world_id: string; snapshots: Array<Record<string, any>> }>('/api/simulation/snapshots'),

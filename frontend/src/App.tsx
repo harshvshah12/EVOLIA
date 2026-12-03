@@ -79,16 +79,17 @@ export function App() {
   const [frame, setFrame] = useState<WorldFrame | null>(null);
   const [history, setHistory] = useState<SimMetricsPoint[]>([]);
   const [running, setRunning] = useState(true);
-  const [speed, setSpeed] = useState(6);
+  const [speed, setSpeed] = useState(10);
 
   const [selectedOrganismId, setSelectedOrganismId] = useState<string | null>(null);
   const [selectedProfile, setSelectedProfile] = useState<OrganismProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [selectedZone, setSelectedZone] = useState<{ x: number; y: number; radius: number } | null>({ x: 32, y: 32, radius: 8 });
   const [terrainVersion, setTerrainVersion] = useState<number>(1);
-  const [focusPos, setFocusPos] = useState<{ x: number; y: number } | null>(null);
+  const [focusPos, setFocusPos] = useState<{ x: number; y: number; seq: number } | null>(null);
   const [snapshotNotice, setSnapshotNotice] = useState<string | null>(null);
   const [godMode, setGodMode] = useState(false);
+  const [adaptiveSpeed, setAdaptiveSpeed] = useState(true);
 
   const refreshWorld = useCallback(async () => {
     try {
@@ -104,7 +105,7 @@ export function App() {
       if (cur.terrain_version) setTerrainVersion(cur.terrain_version);
       setFrame(cur.frame);
       setRunning(cur.running);
-      setSpeed(cur.ticks_per_second || 6);
+      setSpeed(cur.ticks_per_second || 10);
       if (evo?.metrics_history) {
         setHistory(evo.metrics_history);
       }
@@ -188,9 +189,10 @@ export function App() {
     setGodMode(res.god_mode_enabled);
   };
 
-  const handleSpeedChange = async (tps: number) => {
+  const handleSpeedChange = async (tps: number, adaptive?: boolean) => {
     setSpeed(tps);
-    await evoliaApi.setSpeed(tps);
+    if (adaptive !== undefined) setAdaptiveSpeed(adaptive);
+    await evoliaApi.setSpeed(tps, adaptive);
   };
 
   const m = frame?.metrics || summary?.metrics;
@@ -327,6 +329,30 @@ export function App() {
               Snapshot
             </button>
 
+            {/* Speed Mode Preset Bar */}
+            <div className="flex items-center rounded-lg bg-[#1F232B] border border-[#2A2F3A] p-0.5 text-[11px] font-mono-num">
+              {[
+                { label: '2/s', tps: 2, adapt: false },
+                { label: '10/s', tps: 10, adapt: false },
+                { label: '20/s', tps: 20, adapt: false },
+                { label: 'Auto', tps: 10, adapt: true },
+              ].map((sp) => {
+                const isSel = adaptiveSpeed ? sp.adapt : (!sp.adapt && Math.round(speed) === sp.tps);
+                return (
+                  <button
+                    key={sp.label}
+                    onClick={() => handleSpeedChange(sp.tps, sp.adapt)}
+                    className={`px-2 py-1 rounded transition-colors ${
+                      isSel ? 'bg-cyan-500/20 text-cyan-300 font-semibold' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                    title={sp.adapt ? 'Auto-Adapt speed (~10 units/sec scaling with CPU load)' : `${sp.tps} ticks/sec`}
+                  >
+                    {sp.label}
+                  </button>
+                );
+              })}
+            </div>
+
             <button
               onClick={handleToggleGodMode}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
@@ -423,7 +449,7 @@ export function App() {
                       />
                     </div>
                     <button
-                      onClick={() => setFocusPos({ x: selectedZone.x, y: selectedZone.y })}
+                      onClick={() => setFocusPos({ x: selectedZone.x, y: selectedZone.y, seq: Date.now() })}
                       className="px-2 py-0.5 rounded bg-[#1F232B] text-cyan-300 hover:bg-cyan-500/20"
                     >
                       Focus
@@ -472,6 +498,136 @@ export function App() {
                 />
               )}
 
+              {/* Main Screen Campaign / Evolution / Invention / Magic Metrics Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2.5">
+                {[
+                  { label: 'Campaign / Civ Pts', val: m?.civilization_points ?? 0, color: 'text-teal-300' },
+                  { label: 'Evolution Pts', val: m?.evolution_points ?? 0, color: 'text-cyan-300' },
+                  { label: 'Inventions', val: m?.inventions ?? 0, color: 'text-amber-300' },
+                  { label: 'Structures', val: m?.structures ?? 0, color: 'text-slate-100' },
+                  { label: 'Arcane Phenomena', val: m?.magic_events ?? 0, color: 'text-violet-300' },
+                  { label: 'Births / Deaths', val: `${m?.total_births ?? 0} / ${m?.total_deaths ?? 0}`, color: 'text-slate-100' },
+                  { label: 'Mean Intel', val: (m?.avg_intelligence ?? 0).toFixed(3), color: 'text-emerald-300' },
+                ].map((stat) => (
+                  <div key={stat.label} className="bg-[#181B21] border border-[#2A2F3A] rounded-xl px-3.5 py-2.5">
+                    <div className="text-[11px] text-slate-400 truncate">{stat.label}</div>
+                    <div className={`text-lg font-mono-num font-semibold mt-0.5 ${stat.color}`}>{stat.val}</div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Live Organism Thoughts & Sacred Shrine Prayers Columns */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="bg-[#181B21] border border-[#2A2F3A] rounded-xl p-4">
+                  <div className="flex items-center justify-between mb-2.5">
+                    <h3 className="text-xs uppercase tracking-wider text-cyan-300 font-semibold">
+                      Live Creature Minds &amp; Thoughts
+                    </h3>
+                    <span className="text-[11px] font-mono-num text-slate-400">
+                      Click to inspect or act on their mind
+                    </span>
+                  </div>
+                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                    {[...(frame?.organisms || [])]
+                      .filter((o) => o.thought)
+                      .sort((a, b) => b.intel - a.intel)
+                      .slice(0, 8)
+                      .map((o) => (
+                        <div
+                          key={o.id}
+                          className="p-2.5 rounded-lg bg-[#14171D] border border-[#262B35] flex items-start justify-between gap-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 font-mono-num">
+                              <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: o.color }} />
+                              <button
+                                onClick={() => {
+                                  inspectOrganism(o.id);
+                                  setFocusPos({ x: o.x, y: o.y, seq: Date.now() });
+                                }}
+                                className="text-cyan-300 hover:underline font-medium"
+                              >
+                                {o.id}
+                              </button>
+                              <span className="text-slate-500">S{o.evo_stage ?? 0} · {o.action}</span>
+                            </div>
+                            <div className="text-slate-300 mt-1 leading-snug">“{o.thought}”</div>
+                          </div>
+                          {godMode && (
+                            <div className="flex flex-col gap-1 shrink-0 text-[10px] font-mono-num">
+                              <button
+                                onClick={() => evoliaApi.godIntervene('cast_boon', { boon: 'vitality', organism_id: o.id }).then(refreshWorld)}
+                                className="px-2 py-0.5 rounded bg-teal-500/15 border border-teal-500/35 text-teal-200 hover:bg-teal-500/30"
+                              >
+                                Bless
+                              </button>
+                              <button
+                                onClick={() => evoliaApi.godIntervene('invoke_wrath', { kind: 'lightning_bolt', organism_id: o.id }).then(refreshWorld)}
+                                className="px-2 py-0.5 rounded bg-orange-500/15 border border-orange-500/35 text-orange-200 hover:bg-orange-500/30"
+                              >
+                                Strike
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                  </div>
+                </div>
+
+                <div className="bg-[#181B21] border border-[#2A2F3A] rounded-xl p-4">
+                  <div className="flex items-center justify-between mb-2.5">
+                    <h3 className="text-xs uppercase tracking-wider text-amber-300 font-semibold">
+                      Sacred Shrine Worship &amp; Prayers for Boons
+                    </h3>
+                    <span className="text-[11px] font-mono-num text-slate-400">
+                      {(frame?.prayers || []).length} pending
+                    </span>
+                  </div>
+                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                    {(frame?.prayers || []).length === 0 ? (
+                      <div className="text-xs text-slate-400 py-6 text-center">
+                        No active prayers yet. Creatures near a Temple Shrine (or in awe) pray for Boons automatically.
+                      </div>
+                    ) : (
+                      (frame?.prayers || []).slice().reverse().map((p) => (
+                        <div
+                          key={p.prayer_id}
+                          className="p-2.5 rounded-lg bg-[#14171D] border border-amber-500/25 flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div>
+                            <div className="font-mono-num text-amber-200">
+                              {p.organism_id} asks for <span className="uppercase font-semibold">{p.requested_boon}</span>
+                              {p.at_temple ? ' (at Shrine)' : ''}
+                            </div>
+                            <div className="text-slate-400 mt-0.5">{p.reason}</div>
+                          </div>
+                          <div className="flex gap-1.5 shrink-0 text-[11px]">
+                            <button
+                              onClick={async () => {
+                                await evoliaApi.answerPrayer(p.prayer_id, 'grant');
+                                refreshWorld();
+                              }}
+                              className="px-2.5 py-1 rounded bg-teal-500 text-[#091015] font-semibold hover:bg-teal-400"
+                            >
+                              Grant Boon
+                            </button>
+                            <button
+                              onClick={async () => {
+                                await evoliaApi.answerPrayer(p.prayer_id, 'reject');
+                                refreshWorld();
+                              }}
+                              className="px-2.5 py-1 rounded bg-rose-500/20 border border-rose-500/40 text-rose-200 hover:bg-rose-500/35"
+                            >
+                              Wrath
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+
               {/* Quick organism selector bar below 2.5D viewport */}
               <div className="bg-[#181B21] border border-[#2A2F3A] rounded-xl p-4">
                 <div className="flex items-center justify-between mb-2.5">
@@ -491,7 +647,7 @@ export function App() {
                         key={o.id}
                         onClick={() => {
                           inspectOrganism(o.id);
-                          setFocusPos({ x: o.x, y: o.y });
+                          setFocusPos({ x: o.x, y: o.y, seq: Date.now() });
                         }}
                         className={`px-3 py-1.5 rounded-lg border text-xs font-mono-num flex items-center gap-2 transition-colors ${
                           selectedOrganismId === o.id

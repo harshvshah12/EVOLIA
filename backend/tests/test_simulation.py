@@ -334,6 +334,31 @@ def test_17_god_mode_boon_bane_and_evolutionary_stages(tmp_path):
             assert len(cdata["actions_executed"]) >= 1
             assert cdata["frame"]["terrain_version"] >= 2
 
+            # Compound multi-clause command: destroy land + people act out harmony simultaneously
+            combo = client.post(
+                "/api/god-mode/command",
+                json={
+                    "command": "Destroy the land in entirety blow, and the people must act out harmony at the same time",
+                    "zone_x": 24,
+                    "zone_y": 24,
+                    "zone_radius": 9,
+                },
+            )
+            assert combo.status_code == 200
+            tools_used = {a["tool"] for a in combo.json()["actions_executed"]}
+            assert "invoke_wrath" in tools_used
+            assert "cast_boon" in tools_used
+
+            # Build Sacred Temple Shrine, trigger worship prayer, and answer prayer
+            tp = client.post("/api/god-mode/intervene", json={"action": "spawn_temple", "payload": {"x": 24, "y": 24}})
+            assert tp.status_code == 200
+            client.post("/api/god-mode/intervene", json={"action": "control_brain_and_mind", "payload": {"organism_id": oid, "forced_action": "worship"}})
+            st = client.post("/api/simulation/step", json={"steps": 2}).json()
+            prayers = st["frame"].get("prayers", [])
+            assert len(prayers) >= 1
+            ans = client.post(f"/api/prayers/{prayers[-1]['prayer_id']}/answer", json={"decision": "grant"})
+            assert ans.status_code == 200
+
             # Lock back to Observer Mode
             lk = client.post("/api/god-mode/unlock", json={"unlocked": False, "confirm": True})
             assert lk.status_code == 200

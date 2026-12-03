@@ -160,7 +160,7 @@ export const GodModeDock: React.FC<GodModeDockProps> = ({
           type="text"
           value={command}
           onChange={(e) => setCommand(e.target.value)}
-          placeholder="Command the universe by text or voice (e.g. 'Uplift creatures at center to upright Stage 4 and bestow Mastercraft')..."
+          placeholder="Speak or type any combination (e.g. 'Destroy the land in entirety blow and the people must act out harmony at the same time')..."
           className="flex-1 px-3.5 py-2 rounded-lg bg-[#111318] border border-[#2A2F3A] text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
         />
         <button
@@ -317,6 +317,16 @@ export const GodModeDock: React.FC<GodModeDockProps> = ({
             >
               <Users className="w-3 h-3" />
               Spawn Stage-4 Humans
+            </button>
+            <button
+              disabled={busy}
+              onClick={() =>
+                runDirect('spawn_temple', { x: tx, y: ty }, 'Erect Sacred Temple')
+              }
+              className="px-2 py-1 rounded bg-yellow-500/15 border border-yellow-500/40 text-yellow-200 hover:bg-yellow-500/25 flex items-center gap-1"
+            >
+              <Sparkles className="w-3 h-3" />
+              Build Temple Shrine
             </button>
           </div>
         </div>

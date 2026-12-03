@@ -550,7 +550,7 @@ export const OrganismInspectorDrawer: React.FC<Props> = ({
                     Command Next Action (Brain Override)
                   </h4>
                   <div className="flex flex-wrap gap-1.5 text-xs">
-                    {['gather', 'consume', 'construct', 'experiment', 'communicate', 'cooperate', 'explore', 'reproduce'].map((act) => (
+                    {['gather', 'consume', 'construct', 'experiment', 'worship', 'channel_magic', 'transcend', 'cooperate', 'reproduce'].map((act) => (
                       <button
                         key={act}
                         onClick={async () => {

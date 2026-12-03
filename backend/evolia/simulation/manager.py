@@ -196,7 +196,14 @@ class SimulationManager:
                         self.persist_world(world)
                     except Exception:
                         pass
-                target_dt = 1.0 / max(0.5, min(30.0, world.config.ticks_per_second))
+                if getattr(world.config, "adaptive_speed", True):
+                    # Adaptive speed: target ~10 tps by default, dynamically balancing CPU tick cost
+                    desired_tps = max(1.0, min(30.0, world.config.ticks_per_second))
+                    if world.last_tick_ms > 90.0:
+                        desired_tps = min(desired_tps, 1000.0 / (world.last_tick_ms * 1.4))
+                    target_dt = 1.0 / max(1.0, desired_tps)
+                else:
+                    target_dt = 1.0 / max(0.5, min(30.0, world.config.ticks_per_second))
                 elapsed = time.perf_counter() - t0
                 if elapsed < target_dt:
                     time.sleep(target_dt - elapsed)

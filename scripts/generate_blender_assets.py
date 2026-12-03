@@ -340,6 +340,26 @@ def build_prop_shelter():
     export_objects(parts, "prop_shelter.glb", join_single_mesh=True)
 
 
+def build_prop_temple():
+    """Sacred Temple / Shrine with stepped stone ziggurat, 4 pillars, altar, and glowing arcane obelisk."""
+    clear_scene()
+    m_stone = make_material("TempleStone", (0.46, 0.48, 0.54), roughness=0.78, metallic=0.12)
+    m_gold = make_material("SacredGold", (0.94, 0.72, 0.22), roughness=0.25, metallic=0.75)
+    m_glow = make_material("ShrineCrystal", (0.20, 0.92, 1.0), roughness=0.12, metallic=0.2, emission_color=(0.25, 0.92, 1.0), emission_strength=2.4)
+    parts = [
+        add_part(bm_cube(1.0), "Step1", (0, 0, 0.10), scale=(1.55, 1.55, 0.20), mat=m_stone, smooth=False),
+        add_part(bm_cube(1.0), "Step2", (0, 0, 0.28), scale=(1.15, 1.15, 0.16), mat=m_stone, smooth=False),
+        add_part(bm_cube(1.0), "Altar", (0, 0, 0.48), scale=(0.45, 0.45, 0.28), mat=m_gold, smooth=False),
+        add_part(bm_cone(6, 0.18, 0.02, 0.75), "Obelisk", (0, 0, 0.96), mat=m_glow, smooth=False),
+        add_part(bm_cone(8, 0.08, 0.065, 0.92), "Pillar1", (-0.48, -0.48, 0.76), mat=m_stone),
+        add_part(bm_cone(8, 0.08, 0.065, 0.92), "Pillar2", (0.48, -0.48, 0.76), mat=m_stone),
+        add_part(bm_cone(8, 0.08, 0.065, 0.92), "Pillar3", (-0.48, 0.48, 0.76), mat=m_stone),
+        add_part(bm_cone(8, 0.08, 0.065, 0.92), "Pillar4", (0.48, 0.48, 0.76), mat=m_stone),
+        add_part(bm_cone(4, 0.92, 0.04, 0.56), "SpireRoof", (0, 0, 1.48), rotation=(0, 0, math.pi / 4), mat=m_gold, smooth=False),
+    ]
+    export_objects(parts, "prop_temple.glb", join_single_mesh=True)
+
+
 if __name__ == "__main__":
     for st in range(5):
         build_evo_stage(st)
@@ -349,4 +369,5 @@ if __name__ == "__main__":
     build_prop_crystal()
     build_prop_organic()
     build_prop_shelter()
+    build_prop_temple()
     print("ALL ARTICULATED EVOLUTIONARY CREATURES & PROPS GENERATED.")

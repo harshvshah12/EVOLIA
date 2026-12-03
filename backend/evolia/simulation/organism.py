@@ -66,6 +66,7 @@ class Organism:
             "communication": 0.1,
             "defense": 0.1,
             "innovation": 0.1,
+            "arcane": 0.05,
         }
     )
     action_counts: Dict[str, int] = field(default_factory=dict)
@@ -73,6 +74,9 @@ class Organism:
     structures_built: int = 0
     inventions_created: int = 0
     social_transmissions: int = 0
+    magic_discoveries: int = 0
+    arcane_energy: float = 0.0
+    thought: str = "Sensing the new world..."
     intelligence_score: float = 0.0
     fitness_score: float = 0.0
     evo_stage: int = 0
@@ -145,6 +149,35 @@ class Organism:
         self.evo_stage = stage_idx
         self.evo_stage_label = stage_names[stage_idx]
 
+    def update_thought(self, action: str, biome: str, hazard_dmg: float, near_temple: bool) -> None:
+        """Synthesize the organism's actual internal monologue from real neural/affective/memory state."""
+        dom = self.emotions.dominant_emotion()
+        if action == "worship":
+            if self.energy < 40 or self.health < 55:
+                self.thought = "Kneeling in prayer — asking the Creator for a Boon of Vitality."
+            elif near_temple:
+                self.thought = "At the Sacred Shrine — seeking Harmony and Ascension for my kin."
+            else:
+                self.thought = "Looking skyward in awe — hoping for wisdom and protection."
+        elif action == "channel_magic":
+            self.thought = f"Sensing arcane currents in {biome} — bending energy beyond physical rules!"
+        elif action == "transcend":
+            self.thought = "Rewiring my own neural pathways to evolve past my limits."
+        elif action in ("construct", "experiment"):
+            self.thought = f"Designing and building in {biome} ({self.structures_built} built, {self.inventions_created} invented)."
+        elif action == "reproduce":
+            self.thought = "Energy abundant — passing evolved genome and learned neural weights onward."
+        elif hazard_dmg > 0.25:
+            self.thought = f"Danger! Hazard pressure ({hazard_dmg:.2f}) spiking fear ({self.emotions.fear:.2f}) — seeking cover."
+        elif self.energy < 28.0:
+            self.thought = f"Weak from hunger (E:{self.energy:.0f}) — searching urgently for food."
+        elif action in ("cooperate", "trade", "communicate"):
+            self.thought = f"Reaching out to nearby kin (attachment {self.emotions.attachment:.2f}, {action})."
+        elif action == "compete":
+            self.thought = f"Territory contested (frustration {self.emotions.frustration:.2f}) — asserting strength."
+        else:
+            self.thought = f"Feeling {dom} in {biome}; deciding to {action.replace('_', ' ')}."
+
     def add_lifetime_event(self, tick: int, kind: str, detail: str) -> None:
         self.lifetime_events.append({"tick": tick, "kind": kind, "detail": detail})
         if len(self.lifetime_events) > 50:
@@ -183,6 +216,8 @@ class Organism:
             "evo_stage": getattr(self, "evo_stage", 0),
             "evo_stage_label": getattr(self, "evo_stage_label", "Basal Quadruped"),
             "bone_pose": getattr(self, "bone_pose_override", None),
+            "thought": getattr(self, "thought", ""),
+            "arcane": round(getattr(self, "arcane_energy", 0.0), 2),
             "signal": self.last_signal if (self.age - self.last_signal_tick) <= 3 else None,
             "carried_item": carried_item,
             "carried_qty": round(carried_qty, 2),
@@ -221,6 +256,9 @@ class Organism:
             "evo_stage_label": getattr(self, "evo_stage_label", "Basal Quadruped"),
             "bone_pose": getattr(self, "bone_pose_override", None),
             "forced_action": getattr(self, "forced_action", None),
+            "thought": getattr(self, "thought", ""),
+            "arcane_energy": round(getattr(self, "arcane_energy", 0.0), 2),
+            "magic_discoveries": getattr(self, "magic_discoveries", 0),
             "total_resources_gathered": round(self.total_resources_gathered, 2),
             "structures_built": self.structures_built,
             "inventions_created": self.inventions_created,

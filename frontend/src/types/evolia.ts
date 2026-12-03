@@ -32,6 +32,8 @@ export interface CompactOrganism {
   evo_stage?: number;
   evo_stage_label?: string;
   bone_pose?: { spine_pitch?: number; head_tilt?: number; arm_raise?: number; leg_spread?: number } | null;
+  thought?: string;
+  arcane?: number;
   signal: number | null;
   carried_item?: string | null;
   carried_qty?: number;
@@ -129,7 +131,23 @@ export interface SimMetricsPoint {
   trade_volume: number;
   signal_accuracy: number;
   convention_convergence: number;
+  evolution_points?: number;
+  civilization_points?: number;
+  magic_events?: number;
   tick_ms: number;
+}
+
+export interface PrayerItem {
+  prayer_id: string;
+  tick: number;
+  organism_id: string;
+  species_id: string;
+  requested_boon: string;
+  reason: string;
+  at_temple: boolean;
+  x: number;
+  y: number;
+  answered: boolean;
 }
 
 export interface SimEvent {
@@ -164,6 +182,7 @@ export interface WorldFrame {
   communities: CommunityItem[];
   hazards: HazardEvent[];
   vfx?: VfxEvent[];
+  prayers?: PrayerItem[];
   recent_events: SimEvent[];
   food_grid?: number[][];
   resource_items?: ResourceItem[];
@@ -279,6 +298,9 @@ export interface OrganismProfile {
   evo_stage_label?: string;
   bone_pose?: { spine_pitch?: number; head_tilt?: number; arm_raise?: number; leg_spread?: number } | null;
   forced_action?: string | null;
+  thought?: string;
+  arcane_energy?: number;
+  magic_discoveries?: number;
   total_resources_gathered: number;
   structures_built: number;
   inventions_created: number;

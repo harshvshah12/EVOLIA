@@ -110,8 +110,8 @@ class AffectiveState:
         return float(0.15 + 0.35 * max(self.fear, self.excitement, self.frustration, self.satisfaction))
 
     def action_bias_vector(self) -> np.ndarray:
-        """Affective bias added to neural policy logits (matches ACTIONS indices 0..15)."""
-        bias = np.zeros(16, dtype=np.float32)
+        """Affective bias added to neural policy logits (matches ACTIONS indices 0..18)."""
+        bias = np.zeros(19, dtype=np.float32)
         bias[0] += 0.35 * self.stress         # move_forage
         bias[1] += 0.55 * self.curiosity      # explore
         bias[6] += 0.85 * self.fear           # hide
@@ -123,6 +123,9 @@ class AffectiveState:
         bias[12] += 0.35 * self.satisfaction + 0.20 * self.stress  # construct
         bias[14] += 0.65 * self.curiosity + 0.35 * self.excitement  # experiment
         bias[15] += 0.55 * self.satisfaction - 0.50 * self.fear  # reproduce
+        bias[16] += 0.50 * self.attachment + 0.35 * self.fear + 0.25 * self.satisfaction  # worship
+        bias[17] += 0.55 * self.curiosity + 0.45 * self.excitement  # channel_magic
+        bias[18] += 0.45 * self.excitement + 0.30 * self.curiosity  # transcend
         return bias
 
     def dominant_emotion(self) -> str:

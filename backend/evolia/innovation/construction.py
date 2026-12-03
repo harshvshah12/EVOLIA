@@ -17,6 +17,7 @@ COMPONENT_TYPES = (
     "platform",
     "tunnel",
     "storage",
+    "temple",
 )
 
 # Material cost per component type
@@ -28,6 +29,7 @@ COMPONENT_COSTS: Dict[str, Dict[str, float]] = {
     "platform": {"wood": 0.9, "organic": 0.4},
     "tunnel": {"stone": 0.8, "minerals": 0.5},
     "storage": {"wood": 0.8, "stone": 0.4, "organic": 0.3},
+    "temple": {"stone": 1.1, "minerals": 0.5, "wood": 0.4},
 }
 
 PROBLEMS = (
@@ -37,6 +39,7 @@ PROBLEMS = (
     "wetland_crossing",
     "perimeter_defense",
     "subterranean_extraction",
+    "sacred_sanctuary",
 )
 
 
@@ -226,6 +229,8 @@ class ConstructionEngine:
             candidate = "tunnel"
         elif problem == "food_preservation":
             candidate = "storage"
+        elif problem == "sacred_sanctuary":
+            candidate = "temple"
         elif problem in ("storm_shelter", "thermal_exposure"):
             if existing and ("wall" in existing.components or "support" in existing.components):
                 candidate = "roof"
@@ -298,6 +303,9 @@ class ConstructionEngine:
             + 0.25 * ("tunnel" in components_list),
         )
         struct.storage_capacity = 8.0 * ("storage" in components_list) + 2.0 * ("foundation" in components_list)
+        if "temple" in components_list:
+            struct.shelter_bonus = max(struct.shelter_bonus, 0.65)
+            struct.defense_bonus = max(struct.defense_bonus, 0.55)
 
         # Evaluate novelty & register/update Invention Museum
         sig = self._blueprint_signature(components_list, problem, preferred_material)
