@@ -33,7 +33,7 @@ def load_config() -> EvoliaConfig:
     origins = tuple(o.strip() for o in raw_origins.split(",") if o.strip())
     return EvoliaConfig(
         gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip().strip('"').strip("'"),
-        gemini_model=os.getenv("GEMINI_MODEL", "gemini-3-flash-preview").strip() or "gemini-3-flash-preview",
+        gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite",
         database_url=os.getenv("DATABASE_URL", f"sqlite:///{(BACKEND_DIR / 'evolia_universe.db').as_posix()}"),
         host=os.getenv("EVOLIA_HOST", "127.0.0.1"),
         port=int(os.getenv("EVOLIA_PORT", "8000")),

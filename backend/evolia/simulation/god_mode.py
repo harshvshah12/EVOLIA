@@ -10,7 +10,7 @@ import numpy as np
 import torch
 
 from ..ai.gemini_console import TOOL_DECLARATIONS as READONLY_DECLARATIONS
-from ..ai.gemini_console import build_readonly_tools
+from ..ai.gemini_console import build_readonly_tools, gemini_model_candidates, post_gemini_with_fallback
 from ..config import CONFIG
 from ..db.database import DatabaseManager
 from ..emotions.affect import AffectiveState
@@ -1015,7 +1015,8 @@ class GeminiGodCommandService:
 
         if CONFIG.gemini_api_key:
             contents: List[Dict[str, Any]] = [{"role": "user", "parts": [{"text": context_prompt}]}]
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{CONFIG.gemini_model}:generateContent"
+            candidates_models = gemini_model_candidates(CONFIG.gemini_model)
+            active_model = candidates_models[0]
             try:
                 async with httpx.AsyncClient(timeout=20.0) as client:
                     for _ in range(4):
@@ -1025,8 +1026,10 @@ class GeminiGodCommandService:
                             "tools": [{"functionDeclarations": all_decls}],
                             "generationConfig": {"temperature": 0.15, "maxOutputTokens": 900},
                         }
-                        resp = await client.post(url, params={"key": CONFIG.gemini_api_key}, json=payload)
-                        if resp.status_code != 200:
+                        resp, active_model, _, _ = await post_gemini_with_fallback(
+                            client, active_model, candidates_models, CONFIG.gemini_api_key, payload
+                        )
+                        if resp is None:
                             break
                         data = resp.json()
                         candidates = data.get("candidates", [])
