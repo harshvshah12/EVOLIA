@@ -190,12 +190,18 @@ class SimulationManager:
             world = self.worlds.get(self.active_world_id or "")
             if self.running and world is not None:
                 t0 = time.perf_counter()
-                world.step(1)
-                if world.tick % world.config.snapshot_interval == 0:
-                    try:
-                        self.persist_world(world)
-                    except Exception:
-                        pass
+                try:
+                    world.step(1)
+                    if world.tick % world.config.snapshot_interval == 0:
+                        try:
+                            self.persist_world(world)
+                        except Exception:
+                            pass
+                except Exception:
+                    import traceback
+                    traceback.print_exc()
+                    time.sleep(0.25)
+                    continue
                 if getattr(world.config, "adaptive_speed", True):
                     # Adaptive speed: target ~10 tps by default, dynamically balancing CPU tick cost
                     desired_tps = max(1.0, min(30.0, world.config.ticks_per_second))

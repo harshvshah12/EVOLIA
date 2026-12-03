@@ -100,7 +100,24 @@ class EvoliaBrain(nn.Module):
         state["optimizer"] = None
         return state
 
+    def ensure_action_dim(self) -> None:
+        """Upgrade policy head seamlessly when loading older snapshots with fewer actions."""
+        if not hasattr(self, "fc_policy") or self.fc_policy.out_features == NUM_ACTIONS:
+            return
+        in_features = self.fc_policy.in_features
+        old_out = self.fc_policy.out_features
+        new_policy = nn.Linear(in_features, NUM_ACTIONS)
+        with torch.no_grad():
+            nn.init.xavier_uniform_(new_policy.weight)
+            nn.init.zeros_(new_policy.bias)
+            copy_out = min(old_out, NUM_ACTIONS)
+            new_policy.weight[:copy_out].copy_(self.fc_policy.weight[:copy_out])
+            new_policy.bias[:copy_out].copy_(self.fc_policy.bias[:copy_out])
+        self.fc_policy = new_policy
+        self.optimizer = None
+
     def forward(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        self.ensure_action_dim()
         w_in = self.fc_in.weight * self.mask_in
         h1 = torch.tanh(F.linear(x, w_in, self.fc_in.bias))
         w_hid = self.fc_hid.weight * self.mask_hid
@@ -119,12 +136,17 @@ class EvoliaBrain(nn.Module):
         deterministic: bool = False,
     ) -> Tuple[int, float, float]:
         """Select action index, log_prob, and estimated state value."""
+        self.ensure_action_dim()
         with torch.no_grad():
             x = torch.from_numpy(obs).float().unsqueeze(0)
             logits, value = self.forward(x)
             logits_np = logits.squeeze(0).numpy()
             if action_biases is not None:
-                logits_np = logits_np + action_biases
+                if len(action_biases) == len(logits_np):
+                    logits_np = logits_np + action_biases
+                else:
+                    n = min(len(action_biases), len(logits_np))
+                    logits_np[:n] = logits_np[:n] + action_biases[:n]
 
             probs = torch.softmax(torch.from_numpy(logits_np), dim=-1).numpy()
             if deterministic:
@@ -200,6 +222,9 @@ class EvoliaBrain(nn.Module):
         partner: Optional["EvoliaBrain"] = None,
     ) -> "EvoliaBrain":
         """NEAT-style weight & topology inheritance with structural connection mutations."""
+        self.ensure_action_dim()
+        if partner is not None:
+            partner.ensure_action_dim()
         child = EvoliaBrain(hidden_size=new_hidden_size, learning_rate=new_lr)
         with torch.no_grad():
             copy_h = min(self.hidden_size, child.hidden_size)

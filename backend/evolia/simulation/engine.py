@@ -1183,4 +1183,40 @@ class SimulationWorld:
         raw = gzip.decompress(compressed)
         world: SimulationWorld = pickle.loads(raw)
         world._lock = threading.RLock()
+        if not hasattr(world.config, "adaptive_speed"):
+            world.config.adaptive_speed = True
+            if getattr(world.config, "ticks_per_second", 10.0) == 6.0:
+                world.config.ticks_per_second = 10.0
+        for attr, default_val in (
+            ("prayers_log", []),
+            ("magic_events_count", 0),
+            ("active_vfx", []),
+            ("pending_db_events", []),
+            ("terrain_version", 1),
+        ):
+            if not hasattr(world, attr):
+                setattr(world, attr, list(default_val) if isinstance(default_val, list) else default_val)
+        if not hasattr(world, "spatial") or world.spatial is None:
+            world.spatial = SpatialGrid(cell_size=6.0)
+        for org in world.organisms.values():
+            org.brain.ensure_action_dim()
+            org.skills.setdefault("arcane", 0.05)
+            for o_attr, o_def in (
+                ("arcane_energy", 0.0),
+                ("magic_discoveries", 0),
+                ("thought", "Sensing the new world..."),
+                ("evo_stage", 0),
+                ("evo_stage_label", "Basal Quadruped"),
+                ("evo_stage_override", None),
+                ("bone_pose_override", None),
+                ("forced_action", None),
+            ):
+                if not hasattr(org, o_attr):
+                    setattr(org, o_attr, o_def)
+            if org.alive:
+                org.compute_metrics()
+        if not world.metrics_history or "civilization_points" not in world.metrics_history[-1]:
+            if world.metrics_history and world.metrics_history[-1].get("tick") == world.tick:
+                world.metrics_history.pop()
+            world._record_metrics()
         return world
