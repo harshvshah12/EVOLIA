@@ -20,6 +20,8 @@ from .simulation.manager import SimulationManager
 
 db = DatabaseManager()
 sim_manager = SimulationManager(db)
+if CONFIG.is_vercel:
+    sim_manager.running = True
 ai_console = GeminiObservationService(db)
 god_console = GeminiGodCommandService(db)
 god_mode_unlocked: bool = CONFIG.god_mode_enabled
@@ -206,7 +208,20 @@ def resume_sim() -> Dict[str, Any]:
 def step_sim(req: StepRequest) -> Dict[str, Any]:
     world = sim_manager.get_active_world()
     world.step(req.steps)
-    return {"tick": world.tick, "frame": world.live_frame_payload()}
+    if world.tick % world.config.snapshot_interval == 0:
+        try:
+            sim_manager.persist_world(world)
+        except Exception:
+            pass
+    frame = world.live_frame_payload()
+    if frame.get("resource_items") is None:
+        frame["resource_items"] = world.env.visual_resource_items()
+    return {
+        "tick": world.tick,
+        "frame": frame,
+        "summary": world.current_summary(),
+        "running": sim_manager.running,
+    }
 
 
 @app.post("/api/simulation/speed")
@@ -479,6 +494,8 @@ async def god_mode_command(req: GodModeCommandRequest) -> Dict[str, Any]:
 @app.websocket("/ws/world")
 async def world_stream(websocket: WebSocket) -> None:
     await websocket.accept()
+    if sim_manager.running:
+        sim_manager.start()
     last_sent_tick = -1
     try:
         # Send initial terrain + frame immediately

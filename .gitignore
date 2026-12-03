@@ -22,6 +22,7 @@ frontend/.vite/
 playwright-report/
 test-results/
 
-# OS / IDE
+# OS / IDE / Deploy
+.vercel/
 .DS_Store
 Thumbs.db

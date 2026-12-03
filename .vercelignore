@@ -1,0 +1,12 @@
+**/.env
+**/.env.*
+**/*.db
+**/*.db-journal
+**/__pycache__
+**/.pytest_cache
+**/node_modules
+frontend/dist
+docs/
+scripts/
+backend/tests/
+.git/

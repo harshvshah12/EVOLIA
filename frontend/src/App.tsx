@@ -72,6 +72,7 @@ export function App() {
   const [activeNav, setActiveNav] = useState<NavSection>('explorer');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
+  const [httpSyncActive, setHttpSyncActive] = useState(false);
 
   const [health, setHealth] = useState<any>(null);
   const [summary, setSummary] = useState<WorldSummary | null>(null);
@@ -97,6 +98,28 @@ export function App() {
       evoliaApi.getTerrain().then((t) => setTerrain(t.terrain)).catch(() => {});
     }
   }, []);
+
+  const applyFramePayload = useCallback(
+    (nextFrame: any, nextSummary?: any) => {
+      if (!nextFrame) return;
+      setFrame((prev) => ({
+        ...nextFrame,
+        food_grid: nextFrame.food_grid ?? prev?.food_grid,
+        resource_items: nextFrame.resource_items ?? prev?.resource_items,
+      }));
+      syncTerrainIfChanged(nextFrame.terrain_version);
+      if (nextSummary) setSummary(nextSummary);
+      if (nextFrame.metrics) {
+        setHistory((prev) => {
+          const last = prev[prev.length - 1];
+          if (last && last.tick === nextFrame.metrics.tick) return prev;
+          const next = [...prev, nextFrame.metrics];
+          return next.length > 250 ? next.slice(next.length - 250) : next;
+        });
+      }
+    },
+    [syncTerrainIfChanged]
+  );
 
   const refreshWorld = useCallback(async () => {
     try {
@@ -132,27 +155,55 @@ export function App() {
           setFrame(msg.frame);
           setRunning(Boolean(msg.running));
         } else if (msg.type === 'world_frame') {
-          setFrame((prev) => ({
-            ...msg,
-            food_grid: msg.food_grid ?? prev?.food_grid,
-            resource_items: msg.resource_items ?? prev?.resource_items,
-          }));
-          syncTerrainIfChanged(msg.terrain_version);
+          applyFramePayload(msg);
           if (msg.running !== undefined) setRunning(Boolean(msg.running));
-          if (msg.metrics) {
-            setHistory((prev) => {
-              const last = prev[prev.length - 1];
-              if (last && last.tick === msg.metrics.tick) return prev;
-              const next = [...prev, msg.metrics];
-              return next.length > 250 ? next.slice(next.length - 250) : next;
-            });
-          }
         }
       },
-      setWsConnected
+      (connected) => {
+        setWsConnected(connected);
+        if (connected) setHttpSyncActive(false);
+      }
     );
     return disconnect;
-  }, [refreshWorld, syncTerrainIfChanged]);
+  }, [refreshWorld, applyFramePayload]);
+
+  // Automatic HTTP step/sync fallback when deployed on serverless environments without persistent WS
+  useEffect(() => {
+    if (wsConnected || !running) {
+      if (wsConnected) setHttpSyncActive(false);
+      return;
+    }
+    let cancelled = false;
+    let inFlight = false;
+    let timer: number | undefined;
+    const grace = window.setTimeout(() => {
+      if (cancelled) return;
+      setHttpSyncActive(true);
+      const tickStep = async () => {
+        if (cancelled || inFlight) return;
+        inFlight = true;
+        try {
+          const batch = Math.max(1, Math.min(6, Math.round((speed || 10) * 0.5)));
+          const r = await evoliaApi.step(batch);
+          if (!cancelled) {
+            applyFramePayload(r.frame, r.summary);
+          }
+        } catch {
+          // Transient cold start retry next tick
+        } finally {
+          inFlight = false;
+        }
+      };
+      void tickStep();
+      timer = window.setInterval(() => void tickStep(), 750);
+    }, 2200);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(grace);
+      if (timer) window.clearInterval(timer);
+    };
+  }, [wsConnected, running, speed, applyFramePayload]);
 
   const inspectOrganism = useCallback(async (id: string) => {
     setSelectedOrganismId(id);
@@ -179,7 +230,7 @@ export function App() {
 
   const handleStep = async () => {
     const r = await evoliaApi.step(10);
-    setFrame(r.frame);
+    applyFramePayload(r.frame, r.summary);
   };
 
   const handleSnapshot = async () => {
@@ -255,8 +306,8 @@ export function App() {
         <div className="p-4 border-t border-[#2A2F3A] text-xs font-mono-num space-y-1.5">
           <div className="flex items-center justify-between">
             <span className="text-slate-400">Stream</span>
-            <span className={wsConnected ? 'text-teal-300' : 'text-amber-300'}>
-              {wsConnected ? 'LIVE WS' : 'RECONNECTING'}
+            <span className={wsConnected ? 'text-teal-300' : httpSyncActive ? 'text-cyan-300' : 'text-amber-300'}>
+              {wsConnected ? 'LIVE WS' : httpSyncActive ? 'LIVE SYNC' : 'CONNECTING'}
             </span>
           </div>
           <div className="flex items-center justify-between">
@@ -488,12 +539,7 @@ export function App() {
                   onChangeZoneRadius={(r) => setSelectedZone((prev) => ({ x: prev?.x ?? 32, y: prev?.y ?? 32, radius: r }))}
                   onActionApplied={(newFrame) => {
                     if (newFrame) {
-                      setFrame((prev) => ({
-                        ...newFrame,
-                        food_grid: newFrame.food_grid ?? prev?.food_grid,
-                        resource_items: newFrame.resource_items ?? prev?.resource_items,
-                      }));
-                      syncTerrainIfChanged(newFrame.terrain_version);
+                      applyFramePayload(newFrame);
                     }
                     refreshWorld();
                   }}

@@ -46,7 +46,7 @@ export const evoliaApi = {
 
   pause: () => request<{ running: boolean; tick: number }>('/api/simulation/pause', { method: 'POST' }),
   resume: () => request<{ running: boolean; tick: number }>('/api/simulation/resume', { method: 'POST' }),
-  step: (steps: number) => request<{ tick: number; frame: any }>('/api/simulation/step', { method: 'POST', body: JSON.stringify({ steps }) }),
+  step: (steps: number) => request<{ tick: number; frame: any; summary?: any; running?: boolean }>('/api/simulation/step', { method: 'POST', body: JSON.stringify({ steps }) }),
   setSpeed: (ticks_per_second: number, adaptive_speed?: boolean) =>
     request<{ ticks_per_second: number; adaptive_speed?: boolean }>('/api/simulation/speed', {
       method: 'POST',
@@ -129,11 +129,17 @@ export function connectWorldSocket(onMessage: (msg: any) => void, onStatus: (con
   let ws: WebSocket | null = null;
   let closed = false;
   let retryTimer: number | undefined;
+  let consecutiveFailures = 0;
 
   const connect = () => {
     if (closed) return;
+    let opened = false;
     ws = new WebSocket(wsUrl);
-    ws.onopen = () => onStatus(true);
+    ws.onopen = () => {
+      opened = true;
+      consecutiveFailures = 0;
+      onStatus(true);
+    };
     ws.onmessage = (ev) => {
       try {
         onMessage(JSON.parse(ev.data));
@@ -144,7 +150,13 @@ export function connectWorldSocket(onMessage: (msg: any) => void, onStatus: (con
     ws.onclose = () => {
       onStatus(false);
       if (!closed) {
-        retryTimer = window.setTimeout(connect, 1500);
+        if (!opened) consecutiveFailures += 1;
+        // Back off if serverless edge does not keep WS open cleanly
+        if (consecutiveFailures <= 2) {
+          retryTimer = window.setTimeout(connect, 1500);
+        } else if (consecutiveFailures <= 5) {
+          retryTimer = window.setTimeout(connect, 15000);
+        }
       }
     };
     ws.onerror = () => {

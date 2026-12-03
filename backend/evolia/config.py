@@ -23,6 +23,7 @@ class EvoliaConfig:
     cors_origins: tuple[str, ...]
     god_mode_enabled: bool
     ai_rate_limit_per_min: int
+    is_vercel: bool
 
 
 def load_config() -> EvoliaConfig:
@@ -31,15 +32,22 @@ def load_config() -> EvoliaConfig:
         "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173",
     )
     origins = tuple(o.strip() for o in raw_origins.split(",") if o.strip())
+    is_vercel = os.getenv("VERCEL") == "1"
+    default_db_path = (
+        "/tmp/evolia_universe.db"
+        if (is_vercel or not os.access(BACKEND_DIR, os.W_OK))
+        else (BACKEND_DIR / "evolia_universe.db").as_posix()
+    )
     return EvoliaConfig(
         gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip().strip('"').strip("'"),
         gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite",
-        database_url=os.getenv("DATABASE_URL", f"sqlite:///{(BACKEND_DIR / 'evolia_universe.db').as_posix()}"),
+        database_url=os.getenv("DATABASE_URL", f"sqlite:///{default_db_path}"),
         host=os.getenv("EVOLIA_HOST", "127.0.0.1"),
         port=int(os.getenv("EVOLIA_PORT", "8000")),
         cors_origins=origins,
         god_mode_enabled=os.getenv("EVOLIA_GOD_MODE_ENABLED", "false").lower() == "true",
         ai_rate_limit_per_min=int(os.getenv("EVOLIA_AI_RATE_LIMIT_PER_MIN", "30")),
+        is_vercel=is_vercel,
     )
 
 
