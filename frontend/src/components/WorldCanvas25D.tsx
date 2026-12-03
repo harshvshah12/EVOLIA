@@ -10,6 +10,7 @@ import {
   ResourceItem,
   StructureItem,
   TerrainPayload,
+  VfxEvent,
 } from '../types/evolia';
 
 // Preload all Blender 5.3 GLB assets
@@ -554,11 +555,173 @@ const StructuresLayer: React.FC<{ structures: StructureItem[]; terrain: TerrainP
   );
 };
 
+const WrathVfxItem: React.FC<{ vfx: VfxEvent; terrain: TerrainPayload }> = ({ vfx, terrain }) => {
+  const groupRef = useRef<THREE.Group>(null!);
+  const projRef = useRef<THREE.Mesh>(null!);
+  const ringRef = useRef<THREE.Mesh>(null!);
+  const domeRef = useRef<THREE.Mesh>(null!);
+  const ageRef = useRef(0);
+
+  const gy = getGroundY(terrain, vfx.x, vfx.y);
+  const wx = vfx.x - terrain.width / 2;
+  const wz = vfx.y - terrain.height / 2;
+
+  useFrame((_, delta) => {
+    ageRef.current += delta;
+    const t = ageRef.current;
+
+    if (vfx.kind === 'meteor_strike') {
+      const impactTime = 0.55;
+      if (projRef.current) {
+        if (t < impactTime) {
+          const p = 1 - t / impactTime;
+          projRef.current.visible = true;
+          projRef.current.position.set(p * 10, p * 22 + 0.4, p * 6);
+          projRef.current.rotation.x += delta * 6;
+          projRef.current.rotation.y += delta * 8;
+        } else {
+          projRef.current.visible = false;
+        }
+      }
+      if (ringRef.current && domeRef.current) {
+        if (t >= impactTime) {
+          const bt = Math.min(1, (t - impactTime) / 1.4);
+          const s = 0.5 + bt * vfx.radius;
+          ringRef.current.visible = true;
+          ringRef.current.scale.set(s, s, 1);
+          (ringRef.current.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.9 * (1 - bt));
+          domeRef.current.visible = true;
+          domeRef.current.scale.setScalar(0.5 + bt * (vfx.radius * 0.55));
+          (domeRef.current.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.7 * (1 - bt));
+        } else {
+          ringRef.current.visible = false;
+          domeRef.current.visible = false;
+        }
+      }
+    } else if (vfx.kind === 'lightning_bolt' || vfx.kind === 'smite') {
+      const bt = Math.min(1, t / 0.85);
+      if (projRef.current) {
+        projRef.current.visible = t < 0.65;
+        const flicker = Math.sin(t * 60) > -0.2 ? 1.0 : 0.25;
+        projRef.current.scale.set(flicker, 1, flicker);
+      }
+      if (ringRef.current) {
+        const s = 0.6 + bt * Math.max(4, vfx.radius * 0.7);
+        ringRef.current.scale.set(s, s, 1);
+        (ringRef.current.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.95 * (1 - bt));
+      }
+    } else {
+      // earthquake, inferno, flood, plague_nova
+      const bt = Math.min(1, t / 2.2);
+      if (ringRef.current) {
+        const pulse = vfx.kind === 'earthquake' ? 0.5 + Math.abs(Math.sin(t * 14)) * vfx.radius : 0.6 + bt * vfx.radius;
+        ringRef.current.scale.set(pulse, pulse, 1);
+        (ringRef.current.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.85 * (1 - bt));
+      }
+      if (domeRef.current) {
+        const ds = vfx.kind === 'inferno' ? 1.2 + Math.sin(t * 8) * 0.35 : 0.5 + bt * vfx.radius * 0.5;
+        domeRef.current.scale.set(ds, vfx.kind === 'inferno' ? ds * 1.9 : ds * 0.6, ds);
+        (domeRef.current.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.55 * (1 - bt));
+      }
+    }
+  });
+
+  const colorMap: Record<string, string> = {
+    meteor_strike: '#F97316',
+    lightning_bolt: '#38BDF8',
+    smite: '#FDE047',
+    earthquake: '#A8A29E',
+    inferno: '#EF4444',
+    flood: '#0EA5E9',
+    plague_nova: '#E11D48',
+  };
+  const col = colorMap[vfx.kind] || '#F97316';
+
+  return (
+    <group ref={groupRef} position={[wx, gy + 0.15, wz]}>
+      {(vfx.kind === 'meteor_strike' || vfx.kind === 'lightning_bolt' || vfx.kind === 'smite') && (
+        <mesh ref={projRef} position={[0, vfx.kind === 'meteor_strike' ? 12 : 10, 0]}>
+          {vfx.kind === 'meteor_strike' ? (
+            <dodecahedronGeometry args={[0.9, 1]} />
+          ) : (
+            <cylinderGeometry args={[0.18, 0.35, 22, 6]} />
+          )}
+          <meshBasicMaterial color={vfx.kind === 'meteor_strike' ? '#FB923C' : col} />
+        </mesh>
+      )}
+      <mesh ref={ringRef} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[0.72, 1.0, 36]} />
+        <meshBasicMaterial color={col} transparent opacity={0.85} side={THREE.DoubleSide} />
+      </mesh>
+      {vfx.kind !== 'lightning_bolt' && vfx.kind !== 'smite' && (
+        <mesh ref={domeRef}>
+          {vfx.kind === 'inferno' ? (
+            <coneGeometry args={[1.1, 2.4, 10]} />
+          ) : (
+            <sphereGeometry args={[1.0, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2]} />
+          )}
+          <meshBasicMaterial color={col} transparent opacity={0.5} wireframe={vfx.kind === 'earthquake'} />
+        </mesh>
+      )}
+    </group>
+  );
+};
+
+const ActiveHazardMesh: React.FC<{ hz: HazardEvent; terrain: TerrainPayload }> = ({ hz, terrain }) => {
+  const pulseRef = useRef<THREE.Mesh>(null!);
+  const gy = getGroundY(terrain, hz.x, hz.y);
+  const wx = hz.x - terrain.width / 2;
+  const wz = hz.y - terrain.height / 2;
+  const col =
+    hz.kind === 'fire'
+      ? '#EF4444'
+      : hz.kind === 'drought'
+        ? '#F97316'
+        : hz.kind === 'disease' || hz.kind === 'contamination'
+          ? '#FB7185'
+          : '#38BDF8';
+
+  useFrame(({ clock }) => {
+    if (pulseRef.current) {
+      const s = 1.0 + 0.08 * Math.sin(clock.elapsedTime * 4.5);
+      pulseRef.current.scale.set(s, s, 1);
+    }
+  });
+
+  return (
+    <group position={[wx, gy + 0.18, wz]}>
+      <mesh ref={pulseRef} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[Math.max(1, hz.radius - 0.4), hz.radius, 48]} />
+        <meshBasicMaterial color={col} transparent opacity={0.55} side={THREE.DoubleSide} />
+      </mesh>
+      {hz.kind === 'fire' && (
+        <mesh position={[0, 1.0, 0]}>
+          <coneGeometry args={[hz.radius * 0.25, 2.2, 8]} />
+          <meshBasicMaterial color="#F97316" transparent opacity={0.35} />
+        </mesh>
+      )}
+      {hz.kind === 'storm' && (
+        <mesh position={[0, 5.5, 0]}>
+          <cylinderGeometry args={[hz.radius * 0.65, hz.radius * 0.85, 0.7, 16]} />
+          <meshStandardMaterial color="#334155" transparent opacity={0.6} />
+        </mesh>
+      )}
+      {hz.kind === 'flood' && (
+        <mesh position={[0, 0.12, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <circleGeometry args={[hz.radius * 0.85, 32]} />
+          <meshBasicMaterial color="#0EA5E9" transparent opacity={0.28} />
+        </mesh>
+      )}
+    </group>
+  );
+};
+
 const CommunitiesAndHazardsLayer: React.FC<{
   communities: CommunityItem[];
   hazards: HazardEvent[];
+  vfxList: VfxEvent[];
   terrain: TerrainPayload;
-}> = ({ communities, hazards, terrain }) => {
+}> = ({ communities, hazards, vfxList, terrain }) => {
   return (
     <group>
       {communities.map((c) => {
@@ -573,18 +736,13 @@ const CommunitiesAndHazardsLayer: React.FC<{
         );
       })}
 
-      {hazards.map((hz) => {
-        const gy = getGroundY(terrain, hz.x, hz.y);
-        const wx = hz.x - terrain.width / 2;
-        const wz = hz.y - terrain.height / 2;
-        const col = hz.kind === 'fire' || hz.kind === 'drought' ? '#F97316' : hz.kind === 'disease' ? '#FB7185' : '#38BDF8';
-        return (
-          <mesh key={hz.event_id} position={[wx, gy + 0.18, wz]} rotation={[-Math.PI / 2, 0, 0]}>
-            <ringGeometry args={[Math.max(1, hz.radius - 0.35), hz.radius, 48]} />
-            <meshBasicMaterial color={col} transparent opacity={0.48} side={THREE.DoubleSide} />
-          </mesh>
-        );
-      })}
+      {hazards.map((hz) => (
+        <ActiveHazardMesh key={hz.event_id} hz={hz} terrain={terrain} />
+      ))}
+
+      {vfxList.map((v) => (
+        <WrathVfxItem key={v.vfx_id} vfx={v} terrain={terrain} />
+      ))}
     </group>
   );
 };
@@ -625,6 +783,7 @@ export interface WorldCanvas25DProps {
   structures: StructureItem[];
   communities: CommunityItem[];
   hazards: HazardEvent[];
+  vfx?: VfxEvent[];
   resourceItems?: ResourceItem[];
   foodGrid?: number[][];
   selectedOrganismId: string | null;
@@ -639,6 +798,7 @@ export const WorldCanvas25D: React.FC<WorldCanvas25DProps> = ({
   structures,
   communities,
   hazards,
+  vfx = [],
   resourceItems = [],
   foodGrid,
   selectedOrganismId,
@@ -698,7 +858,7 @@ export const WorldCanvas25D: React.FC<WorldCanvas25DProps> = ({
         />
       </Suspense>
 
-      <CommunitiesAndHazardsLayer communities={communities} hazards={hazards} terrain={terrain} />
+      <CommunitiesAndHazardsLayer communities={communities} hazards={hazards} vfxList={vfx} terrain={terrain} />
 
       <OrbitControls
         ref={controlsRef}

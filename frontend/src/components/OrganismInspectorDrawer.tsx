@@ -467,6 +467,29 @@ export const OrganismInspectorDrawer: React.FC<Props> = ({
                       </button>
                     ))}
                   </div>
+                  <div className="flex flex-wrap gap-1.5 text-xs pt-2 border-t border-[#2A2F3A]">
+                    {[
+                      { id: 'lightning_bolt', label: 'Strike Lightning' },
+                      { id: 'meteor_strike', label: 'Drop Meteor' },
+                      { id: 'smite', label: 'Smite' },
+                    ].map((w) => (
+                      <button
+                        key={w.id}
+                        onClick={async () => {
+                          await evoliaApi.godIntervene('invoke_wrath', {
+                            kind: w.id,
+                            organism_id: profile.organism_id,
+                            radius: 5,
+                            severity: 0.9,
+                          });
+                          onProfileUpdated(profile.organism_id);
+                        }}
+                        className="px-2.5 py-1 rounded bg-orange-500/20 border border-orange-500/50 text-orange-200 hover:bg-orange-500/35"
+                      >
+                        {w.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="p-3.5 rounded-lg bg-[#1B1F27] border border-[#2A2F3A] space-y-2.5">

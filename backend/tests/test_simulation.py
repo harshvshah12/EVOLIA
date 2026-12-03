@@ -287,6 +287,12 @@ def test_17_god_mode_boon_bane_and_evolutionary_stages():
         assert prof["evo_stage_label"] == "Sapient Builder"
         assert prof["forced_action"] == "construct"
 
+        # God's Wrath abilities (meteor_strike & lightning_bolt) emit VFX and cause real impact
+        wr = client.post("/api/god-mode/intervene", json={"action": "invoke_wrath", "payload": {"kind": "meteor_strike", "x": 20, "y": 20, "radius": 6}})
+        assert wr.status_code == 200
+        assert wr.json()["result"]["vfx"]["kind"] == "meteor_strike"
+        assert len(wr.json()["frame"]["vfx"]) >= 1
+
         # Lock back to Observer Mode
         lk = client.post("/api/god-mode/unlock", json={"unlocked": False, "confirm": True})
         assert lk.status_code == 200

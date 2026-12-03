@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Activity,
   CloudLightning,
   Flame,
   HeartHandshake,
@@ -12,6 +13,7 @@ import {
   Trees,
   Users,
   Wand2,
+  Waves,
   Zap,
 } from 'lucide-react';
 import { evoliaApi } from '../api/client';
@@ -163,8 +165,8 @@ export const GodModeDock: React.FC<GodModeDockProps> = ({
         </button>
       </form>
 
-      {/* Quick Boons, Banes, Sculpt & Genesis */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5 text-xs">
+      {/* Quick Boons, Banes, Wrath & Genesis */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-4 gap-2.5 text-xs">
         <div className="p-2.5 rounded-lg bg-[#111318] border border-[#262B35] space-y-1.5">
           <div className="text-[11px] uppercase tracking-wider text-teal-300 font-medium">Boons (Blessings)</div>
           <div className="flex flex-wrap gap-1.5">
@@ -215,6 +217,47 @@ export const GodModeDock: React.FC<GodModeDockProps> = ({
                 >
                   <Icon className="w-3 h-3" />
                   {b.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="p-2.5 rounded-lg bg-[#111318] border border-orange-500/35 space-y-1.5">
+          <div className="text-[11px] uppercase tracking-wider text-orange-300 font-medium">God&apos;s Wrath (Animated Destruction)</div>
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { id: 'meteor_strike', label: 'Meteor Strike', icon: Flame },
+              { id: 'lightning_bolt', label: 'Lightning Bolt', icon: CloudLightning },
+              { id: 'earthquake', label: 'Earthquake', icon: Activity },
+              { id: 'inferno', label: 'Inferno', icon: Flame },
+              { id: 'flood', label: 'Tidal Flood', icon: Waves },
+              { id: 'plague_nova', label: 'Plague Nova', icon: Skull },
+              { id: 'smite', label: 'Smite Target', icon: Zap },
+            ].map((w) => {
+              const Icon = w.icon;
+              return (
+                <button
+                  key={w.id}
+                  disabled={busy}
+                  onClick={() =>
+                    runDirect(
+                      'invoke_wrath',
+                      {
+                        kind: w.id,
+                        organism_id: scope === 'organism' && selectedOrganismId ? selectedOrganismId : '',
+                        x: tx,
+                        y: ty,
+                        radius: 8,
+                        severity: 0.9,
+                      },
+                      `Wrath: ${w.label}`
+                    )
+                  }
+                  className="px-2 py-1 rounded bg-orange-500/15 border border-orange-500/35 text-orange-200 hover:bg-orange-500/30 flex items-center gap-1"
+                >
+                  <Icon className="w-3 h-3" />
+                  {w.label}
                 </button>
               );
             })}

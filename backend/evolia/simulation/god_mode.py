@@ -429,6 +429,173 @@ def build_god_mode_actions(world: SimulationWorld) -> Dict[str, Callable[[Dict[s
             world._log_event("god_mode", f"Inflicted Bane of {bane.capitalize()} on {len(targets)} organism(s) near ({cx}, {cy}).")
             return {"status": "ok", "bane": bane, "affected_organisms": len(targets)}
 
+    def invoke_wrath(args: Dict[str, Any]) -> Dict[str, Any]:
+        """Unleash God's Wrath & catastrophic natural disasters with live 3D VFX and physical destruction."""
+        kind = str(args.get("kind", "meteor_strike")).lower()
+        target_org_id = str(args.get("organism_id", "")).strip()
+        cx = int(_clamp(float(args.get("x", world.terrain.width // 2)), 0, world.terrain.width - 1))
+        cy = int(_clamp(float(args.get("y", world.terrain.height // 2)), 0, world.terrain.height - 1))
+        rad = float(_clamp(float(args.get("radius", 7.5)), 2.0, 22.0))
+        severity = float(_clamp(float(args.get("severity", 0.9)), 0.2, 1.0))
+
+        with world._lock:
+            # Center on targeted organism if specified
+            if target_org_id and target_org_id in world.organisms:
+                torg = world.organisms[target_org_id]
+                cx = int(_clamp(torg.x, 0, world.terrain.width - 1))
+                cy = int(_clamp(torg.y, 0, world.terrain.height - 1))
+
+            h, w = world.terrain.height, world.terrain.width
+            y0, y1 = max(0, int(cy - rad)), min(h, int(cy + rad + 1))
+            x0, x1 = max(0, int(cx - rad)), min(w, int(cx + rad + 1))
+            yy, xx = np.ogrid[y0:y1, x0:x1]
+            dist = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2)
+            mask = dist <= rad
+            falloff = np.clip(1.0 - dist / max(1.0, rad), 0.0, 1.0)
+
+            casualties = 0
+            structures_destroyed = 0
+
+            def _apply_damage_to_org(org: Organism, dmg: float, cause: str) -> None:
+                nonlocal casualties
+                if not org.alive:
+                    return
+                org.health -= dmg
+                org.emotions.fear = min(1.0, org.emotions.fear + 0.65)
+                org.emotions.stress = min(1.0, org.emotions.stress + 0.65)
+                if org.health <= 0.0:
+                    org.health = 0.0
+                    org.alive = False
+                    org.death_tick = world.tick
+                    org.death_cause = cause
+                    org.lifecycle_stage = "deceased"
+                    org.add_lifetime_event(world.tick, "death", f"Destroyed by {cause}")
+                    world.total_deaths += 1
+                    sp = world.taxonomy.species.get(org.species_id)
+                    if sp:
+                        sp.total_deaths += 1
+                    casualties += 1
+                else:
+                    org.add_lifetime_event(world.tick, "wrath", f"Survived {cause} ({dmg:.0f} dmg)")
+
+            if kind == "meteor_strike":
+                # Crater terrain, scatter stone & minerals, destroy structures, ignite wildfire
+                world.terrain.elevation[y0:y1, x0:x1][mask] = np.clip(
+                    world.terrain.elevation[y0:y1, x0:x1][mask] - 0.30 * falloff[mask], 0.05, 1.0
+                )
+                world.env.resources["food"][y0:y1, x0:x1][mask] *= 0.1
+                world.env.resources["wood"][y0:y1, x0:x1][mask] *= 0.15
+                world.env.resources["stone"][y0:y1, x0:x1][mask] = np.clip(world.env.resources["stone"][y0:y1, x0:x1][mask] + 4.0, 0, 14.0)
+                world.env.resources["minerals"][y0:y1, x0:x1][mask] = np.clip(world.env.resources["minerals"][y0:y1, x0:x1][mask] + 3.0, 0, 10.0)
+                trigger_event({"kind": "fire", "x": cx, "y": cy, "radius": rad * 0.9, "severity": severity, "duration": 40})
+                for sid in list(world.construction.structures.keys()):
+                    st = world.construction.structures[sid]
+                    if ((st.x - cx) ** 2 + (st.y - cy) ** 2) <= rad * rad:
+                        world.construction.tile_index.pop((st.x, st.y), None)
+                        del world.construction.structures[sid]
+                        structures_destroyed += 1
+                for org in world.living_organisms():
+                    d = ((org.x - cx) ** 2 + (org.y - cy) ** 2) ** 0.5
+                    if d <= rad:
+                        _apply_damage_to_org(org, (140.0 * (1.0 - d / (rad + 0.5)) + 20.0) * severity, "divine_meteor")
+
+            elif kind == "lightning_bolt":
+                strike_r = 3.5
+                trigger_event({"kind": "storm", "x": cx, "y": cy, "radius": rad, "severity": severity, "duration": 25})
+                if target_org_id and target_org_id in world.organisms:
+                    _apply_damage_to_org(world.organisms[target_org_id], 130.0 * severity, "divine_lightning")
+                for org in world.living_organisms():
+                    d = ((org.x - cx) ** 2 + (org.y - cy) ** 2) ** 0.5
+                    if d <= strike_r:
+                        _apply_damage_to_org(org, 110.0 * severity, "divine_lightning")
+
+            elif kind == "earthquake":
+                wave = np.sin((xx - cx) * 0.8) * np.cos((yy - cy) * 0.8) * 0.22
+                world.terrain.elevation[y0:y1, x0:x1][mask] = np.clip(
+                    world.terrain.elevation[y0:y1, x0:x1][mask] + wave[mask], 0.08, 1.0
+                )
+                for sid in list(world.construction.structures.keys()):
+                    st = world.construction.structures[sid]
+                    if ((st.x - cx) ** 2 + (st.y - cy) ** 2) <= rad * rad:
+                        st.durability -= 0.85 * severity
+                        if st.durability <= 0:
+                            world.construction.tile_index.pop((st.x, st.y), None)
+                            del world.construction.structures[sid]
+                            structures_destroyed += 1
+                for org in world.living_organisms():
+                    d = ((org.x - cx) ** 2 + (org.y - cy) ** 2) ** 0.5
+                    if d <= rad:
+                        _apply_damage_to_org(org, 55.0 * severity * (1.0 - 0.5 * d / rad), "tectonic_quake")
+
+            elif kind == "inferno":
+                world.terrain.elevation[y0:y1, x0:x1][mask] = np.clip(
+                    world.terrain.elevation[y0:y1, x0:x1][mask] + 0.22 * falloff[mask], 0.1, 1.0
+                )
+                world.env.resources["wood"][y0:y1, x0:x1][mask] = 0.0
+                world.env.resources["food"][y0:y1, x0:x1][mask] *= 0.15
+                trigger_event({"kind": "fire", "x": cx, "y": cy, "radius": rad, "severity": 1.0, "duration": 55})
+                for org in world.living_organisms():
+                    d = ((org.x - cx) ** 2 + (org.y - cy) ** 2) ** 0.5
+                    if d <= rad:
+                        _apply_damage_to_org(org, 85.0 * severity * (1.0 - 0.4 * d / rad), "volcanic_inferno")
+
+            elif kind == "flood":
+                world.terrain.elevation[y0:y1, x0:x1][mask] = np.clip(
+                    world.terrain.elevation[y0:y1, x0:x1][mask] - 0.20 * falloff[mask], 0.0, 1.0
+                )
+                world.env.resources["water"][y0:y1, x0:x1][mask] = 14.0
+                trigger_event({"kind": "flood", "x": cx, "y": cy, "radius": rad, "severity": severity, "duration": 50})
+                for org in world.living_organisms():
+                    d = ((org.x - cx) ** 2 + (org.y - cy) ** 2) ** 0.5
+                    if d <= rad:
+                        _apply_damage_to_org(org, 45.0 * severity, "tidal_deluge")
+
+            elif kind == "plague_nova":
+                world.env.disease_load[y0:y1, x0:x1][mask] = np.clip(world.env.disease_load[y0:y1, x0:x1][mask] + 0.9, 0, 1.0)
+                world.env.contamination[y0:y1, x0:x1][mask] = np.clip(world.env.contamination[y0:y1, x0:x1][mask] + 0.6, 0, 1.0)
+                trigger_event({"kind": "disease", "x": cx, "y": cy, "radius": rad, "severity": severity, "duration": 60})
+                for org in world.living_organisms():
+                    d = ((org.x - cx) ** 2 + (org.y - cy) ** 2) ** 0.5
+                    if d <= rad:
+                        _apply_damage_to_org(org, 55.0 * severity, "pestilence_plague")
+
+            elif kind == "smite":
+                if target_org_id and target_org_id in world.organisms:
+                    _apply_damage_to_org(world.organisms[target_org_id], 500.0, "divine_smite")
+                else:
+                    for org in world.living_organisms():
+                        if ((org.x - cx) ** 2 + (org.y - cy) ** 2) <= 16.0:
+                            _apply_damage_to_org(org, 500.0, "divine_smite")
+
+            # Push live 3D VFX event to stream
+            if not hasattr(world, "active_vfx"):
+                world.active_vfx = []
+            vfx_obj = {
+                "vfx_id": f"vfx-{world.tick}-{len(world.active_vfx) + 1}",
+                "kind": kind,
+                "x": cx,
+                "y": cy,
+                "radius": rad,
+                "tick": world.tick,
+                "duration": 14,
+            }
+            world.active_vfx.append(vfx_obj)
+
+            world._log_event(
+                "god_wrath",
+                f"God's Wrath ({kind.replace('_', ' ')}) struck ({cx}, {cy}): {casualties} casualties, {structures_destroyed} structures destroyed.",
+                payload=vfx_obj,
+            )
+            return {
+                "status": "ok",
+                "kind": kind,
+                "x": cx,
+                "y": cy,
+                "casualties": casualties,
+                "structures_destroyed": structures_destroyed,
+                "vfx": vfx_obj,
+            }
+
     return {
         "sculpt_terrain": sculpt_terrain,
         "spawn_resources": spawn_resources,
@@ -440,6 +607,7 @@ def build_god_mode_actions(world: SimulationWorld) -> Dict[str, Callable[[Dict[s
         "set_physics_rules": set_physics_rules,
         "cast_boon": cast_boon,
         "cast_bane": cast_bane,
+        "invoke_wrath": invoke_wrath,
     }
 
 
@@ -602,12 +770,28 @@ GOD_TOOL_DECLARATIONS = [
             "required": ["bane"],
         },
     },
+    {
+        "name": "invoke_wrath",
+        "description": "Unleash a destructive God's Wrath catastrophe with 3D animations and physical destruction (meteor_strike, lightning_bolt, earthquake, inferno, flood, plague_nova, smite).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "description": "meteor_strike, lightning_bolt, earthquake, inferno, flood, plague_nova, smite"},
+                "organism_id": {"type": "string", "description": "Optional target organism ID to strike directly"},
+                "x": {"type": "number"},
+                "y": {"type": "number"},
+                "radius": {"type": "number"},
+                "severity": {"type": "number"},
+            },
+            "required": ["kind"],
+        },
+    },
 ]
 
 GOD_SYSTEM_INSTRUCTION = """You are the EVOLIA God Mode Executive Interface.
 The user has explicitly authorized God Mode and wants their natural-language commands translated immediately into real, validated universe interventions.
 - Use read-only inspection tools first if you need coordinates or organism IDs.
-- Use the God Mode action tools (`cast_boon`, `cast_bane`, `sculpt_terrain`, `spawn_resources`, `trigger_event`, `set_climate`, `spawn_organisms`, `control_bones_and_posture`, `control_brain_and_mind`, `set_physics_rules`) to execute the user's command directly in the live universe.
+- Use the God Mode action tools (`invoke_wrath`, `cast_boon`, `cast_bane`, `sculpt_terrain`, `spawn_resources`, `trigger_event`, `set_climate`, `spawn_organisms`, `control_bones_and_posture`, `control_brain_and_mind`, `set_physics_rules`) to execute the user's command directly in the live universe.
 - Report concisely what actions were executed and their exact effect."""
 
 

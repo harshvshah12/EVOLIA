@@ -118,6 +118,7 @@ class SimulationWorld:
         self.events_log: List[Dict[str, Any]] = []
         self.pending_db_events: List[Dict[str, Any]] = []
         self.metrics_history: List[Dict[str, Any]] = []
+        self.active_vfx: List[Dict[str, Any]] = []  # Short-lived 3D animations (meteor, lightning, quake, etc.)
 
         self._org_counter = 0
         self._event_counter = 0
@@ -338,6 +339,10 @@ class SimulationWorld:
         new_env_events = self.env.step_climate_and_resources(self.tick)
         for nev in new_env_events:
             self._log_event("environment", nev.description, payload=nev.to_dict())
+
+        # Decay short-lived 3D wrath/disaster VFX
+        if getattr(self, "active_vfx", None):
+            self.active_vfx = [v for v in self.active_vfx if (self.tick - v["tick"]) <= v.get("duration", 12)]
 
         # Weathering of structures
         collapsed = self.construction.step_structures(self.env.hazard_at)
@@ -967,6 +972,7 @@ class SimulationWorld:
                 "structures": structs_payload,
                 "communities": coms_payload,
                 "hazards": [e.to_dict() for e in self.env.active_events],
+                "vfx": list(getattr(self, "active_vfx", [])),
                 "recent_events": self.events_log[-10:],
                 "food_grid": np.round(self.env.resources["food"], 1).tolist() if (self.tick % 10 == 0 or self.tick <= 2) else None,
                 "resource_items": self.env.visual_resource_items() if (self.tick % 4 == 0 or self.tick <= 2) else None,

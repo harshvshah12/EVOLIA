@@ -357,6 +357,7 @@ export function App() {
                   structures={frame?.structures || []}
                   communities={frame?.communities || []}
                   hazards={frame?.hazards || []}
+                  vfx={frame?.vfx || []}
                   resourceItems={frame?.resource_items || []}
                   foodGrid={frame?.food_grid}
                   selectedOrganismId={selectedOrganismId}

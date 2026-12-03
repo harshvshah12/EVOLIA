@@ -141,6 +141,16 @@ export interface SimEvent {
   payload?: Record<string, unknown>;
 }
 
+export interface VfxEvent {
+  vfx_id: string;
+  kind: 'meteor_strike' | 'lightning_bolt' | 'earthquake' | 'inferno' | 'flood' | 'plague_nova' | 'smite' | string;
+  x: number;
+  y: number;
+  radius: number;
+  tick: number;
+  duration: number;
+}
+
 export interface WorldFrame {
   type: string;
   world_id: string;
@@ -152,6 +162,7 @@ export interface WorldFrame {
   structures: StructureItem[];
   communities: CommunityItem[];
   hazards: HazardEvent[];
+  vfx?: VfxEvent[];
   recent_events: SimEvent[];
   food_grid?: number[][];
   resource_items?: ResourceItem[];
