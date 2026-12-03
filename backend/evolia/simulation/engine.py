@@ -881,12 +881,19 @@ class SimulationWorld:
                 self.tick, self.living_organisms(), self.relationships, self.construction.structures
             )
 
-        # Bound deceased organisms in memory (already persisted to SQLite organisms table)
-        if self.tick % 50 == 0 and len(self.organisms) > 550:
-            dead_ids = [oid for oid, o in self.organisms.items() if not o.alive]
-            if len(dead_ids) > 200:
-                for did in dead_ids[:-200]:
-                    del self.organisms[did]
+        # Bound deceased organisms & stale relationship edges in memory (already persisted to SQLite)
+        if self.tick % 50 == 0:
+            if len(self.organisms) > 450:
+                dead_ids = [oid for oid, o in self.organisms.items() if not o.alive]
+                if len(dead_ids) > 120:
+                    for did in dead_ids[:-120]:
+                        del self.organisms[did]
+            stale_edges = [
+                k for k in self.relationships.edges.keys()
+                if k[0] not in self.organisms or k[1] not in self.organisms
+            ]
+            for k in stale_edges:
+                del self.relationships.edges[k]
 
         # Periodic metrics sample
         if self.tick % 5 == 0:
@@ -990,9 +997,9 @@ class SimulationWorld:
     def to_snapshot_blob(self) -> str:
         """Serialize complete simulation state deterministically for persistence and replay."""
         with self._lock:
-            # Exclude non-picklable lock
             lock = self._lock
             self._lock = None  # type: ignore
+            self.spatial.clear()
             try:
                 raw = pickle.dumps(self)
                 compressed = gzip.compress(raw, compresslevel=5)

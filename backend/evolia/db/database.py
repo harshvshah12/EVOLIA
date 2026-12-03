@@ -107,16 +107,16 @@ class DatabaseManager:
             db.merge(row)
             db.commit()
 
-            # Keep only the 10 most recent full state_blobs per world so DB never bloats
+            # Keep only the 5 most recent full state_blobs per world so DB stays tiny
             recent_ids = [
                 r[0]
                 for r in db.query(WorldSnapshotRow.snapshot_id)
                 .filter(WorldSnapshotRow.world_id == world_id)
                 .order_by(WorldSnapshotRow.tick.desc())
-                .limit(10)
+                .limit(5)
                 .all()
             ]
-            if len(recent_ids) == 10:
+            if len(recent_ids) == 5:
                 db.query(WorldSnapshotRow).filter(
                     WorldSnapshotRow.world_id == world_id,
                     ~WorldSnapshotRow.snapshot_id.in_(recent_ids),

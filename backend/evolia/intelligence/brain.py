@@ -91,6 +91,12 @@ class EvoliaBrain(nn.Module):
         self.avg_reward: float = 0.0
         self.topology_mutations: int = 0
 
+    def __getstate__(self) -> Dict[str, Any]:
+        # Exclude heavy Adam optimizer momentum buffers from snapshots; recreated lazily
+        state = self.__dict__.copy()
+        state["optimizer"] = None
+        return state
+
     def forward(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         w_in = self.fc_in.weight * self.mask_in
         h1 = torch.tanh(F.linear(x, w_in, self.fc_in.bias))
