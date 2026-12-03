@@ -119,6 +119,7 @@ class SimulationWorld:
         self.pending_db_events: List[Dict[str, Any]] = []
         self.metrics_history: List[Dict[str, Any]] = []
         self.active_vfx: List[Dict[str, Any]] = []  # Short-lived 3D animations (meteor, lightning, quake, etc.)
+        self.terrain_version: int = 1
 
         self._org_counter = 0
         self._event_counter = 0
@@ -380,6 +381,10 @@ class SimulationWorld:
 
             # Action selection via PyTorch EvoliaBrain + affective modulation (or divine forced_action override)
             action_bias = org.emotions.action_bias_vector()
+            # Natural ecological drive: creatures holding surplus building materials feel subtle pull to construct/experiment
+            if (org.inventory["wood"] + org.inventory["stone"]) >= 1.3 and org.energy > 40.0:
+                action_bias[12] += 0.55 + 0.35 * org.genome.genes["building_efficiency"]
+                action_bias[14] += 0.45 * org.genome.genes["experimentation_drive"]
             explore_eps = org.emotions.exploration_modifier() * (0.5 + 0.5 * org.genome.genes["exploration_tendency"])
             if getattr(org, "forced_action", None) in ACTIONS:
                 from ..intelligence.brain import ACTION_TO_IDX
@@ -578,12 +583,18 @@ class SimulationWorld:
                     self.relationships.record_interaction(org.organism_id, nearest_peer.organism_id, "compete", self.tick)
                     org.memory.record_social(nearest_peer.organism_id, -0.5, self.tick)
                     nearest_peer.memory.record_social(org.organism_id, -0.6, self.tick)
-                    if my_pow > peer_pow and nearest_peer.inventory["food"] > 0.5:
+                    if my_pow > peer_pow:
                         steal = min(1.0, nearest_peer.inventory["food"])
-                        nearest_peer.inventory["food"] -= steal
-                        org.inventory["food"] += steal
-                        nearest_peer.health = max(0.0, nearest_peer.health - 6.0)
-                        reward += 0.22
+                        if steal > 0:
+                            nearest_peer.inventory["food"] -= steal
+                            org.inventory["food"] += steal
+                        # Predatory energy transfer when high aggression
+                        if org.genome.genes["aggression_tendency"] > 0.55 and org.energy < 75.0:
+                            org.energy = min(org.max_energy, org.energy + 10.0)
+                            nearest_peer.health = max(0.0, nearest_peer.health - 12.0)
+                        else:
+                            nearest_peer.health = max(0.0, nearest_peer.health - 6.0)
+                        reward += 0.24
                     else:
                         org.health = max(0.0, org.health - 5.0)
                         reward -= 0.18
@@ -844,6 +855,11 @@ class SimulationWorld:
                 else:
                     org.death_cause = "vital_depletion"
                 org.add_lifetime_event(self.tick, "death", f"Died of {org.death_cause} at age {org.age}")
+                # Ecological nutrient recycling back into soil on organism death
+                dtx = int(np.clip(org.x, 0, self.terrain.width - 1))
+                dty = int(np.clip(org.y, 0, self.terrain.height - 1))
+                self.env.resources["organic"][dty, dtx] = min(10.0, float(self.env.resources["organic"][dty, dtx]) + 0.9)
+                self.env.resources["food"][dty, dtx] = min(12.0, float(self.env.resources["food"][dty, dtx]) + 0.5)
                 org.brain.experience_buffer.clear()
                 org.brain.optimizer = None  # Free optimizer state on deceased organisms
                 self.total_deaths += 1
@@ -982,6 +998,7 @@ class SimulationWorld:
                 "type": "world_frame",
                 "world_id": self.world_id,
                 "tick": self.tick,
+                "terrain_version": getattr(self, "terrain_version", 1),
                 "climate": self.env.climate.to_dict(),
                 "metrics": latest,
                 "organisms": orgs_payload,

@@ -314,70 +314,87 @@ class GeminiObservationService:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{CONFIG.gemini_model}:generateContent"
         t0 = time.perf_counter()
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            for _round in range(4):
-                payload = {
-                    "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
-                    "contents": contents,
-                    "tools": [{"functionDeclarations": TOOL_DECLARATIONS}],
-                    "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1200},
-                }
-                resp = await client.post(url, params={"key": CONFIG.gemini_api_key}, json=payload)
-                if resp.status_code != 200:
-                    return {
-                        "answer": f"Gemini API returned HTTP {resp.status_code}. Check backend configuration or quota.",
-                        "model": CONFIG.gemini_model,
-                        "tool_calls": tool_trace,
-                        "grounded": False,
-                        "error": f"http_{resp.status_code}",
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                for _round in range(4):
+                    payload = {
+                        "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
+                        "contents": contents,
+                        "tools": [{"functionDeclarations": TOOL_DECLARATIONS}],
+                        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1200},
                     }
-                data = resp.json()
-                candidates = data.get("candidates", [])
-                if not candidates:
-                    break
-                content = candidates[0].get("content", {})
-                parts = content.get("parts", [])
-                contents.append({"role": "model", "parts": parts})
-
-                fn_calls = [p["functionCall"] for p in parts if "functionCall" in p]
-                if not fn_calls:
-                    text_parts = [p.get("text", "") for p in parts if "text" in p]
-                    answer_text = "\n".join(t for t in text_parts if t).strip()
-                    return {
-                        "answer": answer_text or "No narrative response generated.",
-                        "model": CONFIG.gemini_model,
-                        "tool_calls": tool_trace,
-                        "grounded": len(tool_trace) > 0,
-                        "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
-                        "tick_observed": world.tick,
-                    }
-
-                # Execute read-only tools and return results to Gemini
-                fn_responses = []
-                for fc in fn_calls:
-                    name = fc.get("name", "")
-                    args = fc.get("args", {}) or {}
-                    handler = handlers.get(name)
-                    if handler is None:
-                        result_obj = {"error": f"Tool '{name}' is not permitted in Observer Mode."}
-                    else:
-                        result_obj = handler(args)
-                    tool_trace.append(
-                        {
-                            "tool": name,
-                            "args": args,
-                            "preview": json.dumps(result_obj)[:260],
+                    resp = await client.post(url, params={"key": CONFIG.gemini_api_key}, json=payload)
+                    if resp.status_code != 200:
+                        return {
+                            "answer": f"Gemini API returned HTTP {resp.status_code}. Check backend configuration or quota.",
+                            "model": CONFIG.gemini_model,
+                            "tool_calls": tool_trace,
+                            "grounded": False,
+                            "error": f"http_{resp.status_code}",
                         }
-                    )
-                    fn_responses.append(
-                        {
-                            "functionResponse": {
-                                "name": name,
-                                "response": {"result": result_obj},
+                    data = resp.json()
+                    candidates = data.get("candidates", [])
+                    if not candidates:
+                        break
+                    content = candidates[0].get("content", {})
+                    parts = content.get("parts", [])
+                    contents.append({"role": "model", "parts": parts})
+
+                    fn_calls = [p["functionCall"] for p in parts if "functionCall" in p]
+                    if not fn_calls:
+                        text_parts = [p.get("text", "") for p in parts if "text" in p]
+                        answer_text = "\n".join(t for t in text_parts if t).strip()
+                        return {
+                            "answer": answer_text or "No narrative response generated.",
+                            "model": CONFIG.gemini_model,
+                            "tool_calls": tool_trace,
+                            "grounded": len(tool_trace) > 0,
+                            "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+                            "tick_observed": world.tick,
+                        }
+
+                    # Execute read-only tools and return results to Gemini
+                    fn_responses = []
+                    for fc in fn_calls:
+                        name = fc.get("name", "")
+                        args = fc.get("args", {}) or {}
+                        handler = handlers.get(name)
+                        if handler is None:
+                            result_obj = {"error": f"Tool '{name}' is not permitted in Observer Mode."}
+                        else:
+                            result_obj = handler(args)
+                        tool_trace.append(
+                            {
+                                "tool": name,
+                                "args": args,
+                                "preview": json.dumps(result_obj)[:260],
                             }
-                        }
-                    )
-                contents.append({"role": "user", "parts": fn_responses})
+                        )
+                        fn_responses.append(
+                            {
+                                "functionResponse": {
+                                    "name": name,
+                                    "response": {"result": result_obj},
+                                }
+                            }
+                        )
+                    contents.append({"role": "user", "parts": fn_responses})
+        except Exception as exc:
+            ws = handlers["get_world_state"]({})
+            ps = handlers["get_population_statistics"]({})
+            return {
+                "answer": (
+                    f"Gemini Cloud is temporarily unreachable ({type(exc).__name__}). "
+                    f"Direct simulation telemetry at Tick {ws['tick']}: "
+                    f"{ps['living_count']} living organisms across {ws['metrics'].get('active_species', 0)} active species, "
+                    f"{ws['civilization']['active_communities']} communities, and {len(world.construction.inventions)} inventions."
+                ),
+                "model": CONFIG.gemini_model,
+                "tool_calls": [{"tool": "get_world_state", "args": {}, "preview": json.dumps(ws)[:220]}],
+                "grounded": True,
+                "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+                "tick_observed": world.tick,
+            }
 
         return {
             "answer": "Observation trace completed without final synthesis. Inspect tool outputs directly.",

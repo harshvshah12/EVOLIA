@@ -41,7 +41,8 @@ export const evoliaApi = {
   activateWorld: (worldId: string) =>
     request<{ world: any; terrain: any }>(`/api/worlds/${worldId}/activate`, { method: 'POST' }),
 
-  currentWorld: () => request<{ summary: any; terrain: any; frame: any; running: boolean; ticks_per_second: number }>('/api/world/current'),
+  currentWorld: () => request<{ summary: any; terrain: any; terrain_version?: number; frame: any; running: boolean; ticks_per_second: number }>('/api/world/current'),
+  getTerrain: () => request<{ terrain_version: number; terrain: any }>('/api/world/terrain'),
 
   pause: () => request<{ running: boolean; tick: number }>('/api/simulation/pause', { method: 'POST' }),
   resume: () => request<{ running: boolean; tick: number }>('/api/simulation/resume', { method: 'POST' }),
@@ -97,10 +98,19 @@ export const evoliaApi = {
       body: JSON.stringify({ action, payload }),
     }),
 
-  godCommand: (command: string) =>
+  godCommand: (command: string, context?: { zone_x?: number; zone_y?: number; zone_radius?: number; selected_organism_id?: string | null }) =>
     request<{ answer: string; actions_executed: any[]; frame: any; tick?: number; latency_ms?: number }>(
       '/api/god-mode/command',
-      { method: 'POST', body: JSON.stringify({ command }) }
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          command,
+          zone_x: context?.zone_x,
+          zone_y: context?.zone_y,
+          zone_radius: context?.zone_radius ?? 8,
+          selected_organism_id: context?.selected_organism_id ?? null,
+        }),
+      }
     ),
 };
 

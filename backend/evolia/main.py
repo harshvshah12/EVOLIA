@@ -95,6 +95,10 @@ class GodModeUnlockRequest(BaseModel):
 
 class GodModeCommandRequest(BaseModel):
     command: str = Field(min_length=2, max_length=1500)
+    zone_x: Optional[int] = None
+    zone_y: Optional[int] = None
+    zone_radius: float = 8.0
+    selected_organism_id: Optional[str] = None
 
 
 # ---------- System & Health ----------
@@ -156,6 +160,15 @@ def activate_world(world_id: str) -> Dict[str, Any]:
         raise HTTPException(status_code=404, detail=str(e))
 
 
+@app.get("/api/world/terrain")
+def get_world_terrain() -> Dict[str, Any]:
+    world = sim_manager.get_active_world()
+    return {
+        "terrain_version": getattr(world, "terrain_version", 1),
+        "terrain": world.terrain.to_compact_payload(),
+    }
+
+
 @app.get("/api/world/current")
 def get_current_world() -> Dict[str, Any]:
     world = sim_manager.get_active_world()
@@ -165,6 +178,7 @@ def get_current_world() -> Dict[str, Any]:
     return {
         "summary": world.current_summary(),
         "terrain": world.terrain.to_compact_payload(),
+        "terrain_version": getattr(world, "terrain_version", 1),
         "frame": frame,
         "running": sim_manager.running,
         "ticks_per_second": world.config.ticks_per_second,
@@ -410,8 +424,18 @@ async def god_mode_command(req: GodModeCommandRequest) -> Dict[str, Any]:
             detail="God Mode is disabled in Observer Mode. Unlock God Mode before issuing commands.",
         )
     world = sim_manager.get_active_world()
-    res = await god_console.execute_command(req.command, world)
-    res["frame"] = world.live_frame_payload()
+    res = await god_console.execute_command(
+        req.command,
+        world,
+        zone_x=req.zone_x,
+        zone_y=req.zone_y,
+        zone_radius=req.zone_radius,
+        selected_organism_id=req.selected_organism_id,
+    )
+    frame = world.live_frame_payload()
+    if frame.get("resource_items") is None:
+        frame["resource_items"] = world.env.visual_resource_items()
+    res["frame"] = frame
     return res
 
 

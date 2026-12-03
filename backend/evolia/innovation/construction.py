@@ -21,13 +21,13 @@ COMPONENT_TYPES = (
 
 # Material cost per component type
 COMPONENT_COSTS: Dict[str, Dict[str, float]] = {
-    "foundation": {"stone": 1.5, "wood": 0.5},
-    "wall": {"wood": 1.2, "stone": 0.8},
-    "support": {"wood": 1.5, "organic": 0.4},
-    "roof": {"wood": 1.0, "organic": 1.2},
-    "platform": {"wood": 1.6, "organic": 0.6},
-    "tunnel": {"stone": 1.0, "minerals": 0.8},
-    "storage": {"wood": 1.2, "stone": 0.6, "organic": 0.5},
+    "foundation": {"stone": 0.9, "wood": 0.4},
+    "wall": {"wood": 0.8, "stone": 0.4},
+    "support": {"wood": 0.8, "organic": 0.3},
+    "roof": {"wood": 0.7, "organic": 0.5},
+    "platform": {"wood": 0.9, "organic": 0.4},
+    "tunnel": {"stone": 0.8, "minerals": 0.5},
+    "storage": {"wood": 0.8, "stone": 0.4, "organic": 0.3},
 }
 
 PROBLEMS = (

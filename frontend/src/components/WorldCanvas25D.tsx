@@ -4,6 +4,7 @@ import { AdaptiveDpr, Html, OrbitControls, shaderMaterial, useGLTF } from '@reac
 import { extend } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
+  ClimateState,
   CommunityItem,
   CompactOrganism,
   HazardEvent,
@@ -83,43 +84,58 @@ function getGroundY(terrain: TerrainPayload, x: number, y: number): number {
 interface TerrainMeshProps {
   terrain: TerrainPayload;
   foodGrid?: number[][];
-  onSelectTile?: (x: number, y: number) => void;
+  onSelectZone?: (x: number, y: number) => void;
 }
 
-const TerrainMesh: React.FC<TerrainMeshProps> = ({ terrain, foodGrid, onSelectTile }) => {
+const TerrainMesh: React.FC<TerrainMeshProps> = React.memo(({ terrain, foodGrid, onSelectZone }) => {
   const waterMatRef = useRef<any>(null);
 
+  // Build PlaneGeometry ONCE per terrain dimensions (never recreate on foodGrid updates!)
   const geometry = useMemo(() => {
-    const { width, height, elevation, biome } = terrain;
-    const geom = new THREE.PlaneGeometry(width, height, width - 1, height - 1);
+    const geom = new THREE.PlaneGeometry(terrain.width, terrain.height, terrain.width - 1, terrain.height - 1);
     geom.rotateX(-Math.PI / 2);
+    const colors = new Float32Array(geom.attributes.position.count * 3);
+    geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    return geom;
+  }, [terrain.width, terrain.height]);
 
-    const pos = geom.attributes.position;
-    const colors = new Float32Array(pos.count * 3);
+  // Update vertex heights & normals in place only when terrain elevation/biome changes
+  useEffect(() => {
+    const pos = geometry.attributes.position as THREE.BufferAttribute;
+    const { width, height, elevation, biome } = terrain;
+    for (let z = 0; z < height; z++) {
+      for (let x = 0; x < width; x++) {
+        const idx = z * width + x;
+        pos.setY(idx, elevationHeight(elevation[z]?.[x] ?? 0.3, biome[z]?.[x] ?? 2));
+      }
+    }
+    pos.needsUpdate = true;
+    geometry.computeVertexNormals();
+  }, [geometry, terrain]);
 
+  // Update vertex colors smoothly in place
+  useEffect(() => {
+    const colAttr = geometry.attributes.color as THREE.BufferAttribute;
+    const { width, height, elevation, biome } = terrain;
     for (let z = 0; z < height; z++) {
       for (let x = 0; x < width; x++) {
         const idx = z * width + x;
         const e = elevation[z]?.[x] ?? 0.3;
         const b = biome[z]?.[x] ?? 2;
-        const h = elevationHeight(e, b);
-        pos.setY(idx, h);
-
         const base = BIOME_COLORS[b] || BIOME_COLORS[2];
         const foodVal = foodGrid?.[z]?.[x] ?? 0;
-        const foodBoost = Math.min(0.12, foodVal * 0.014);
+        const foodBoost = Math.min(0.11, foodVal * 0.013);
         const shade = 0.85 + e * 0.3;
-
-        colors[idx * 3] = Math.min(1, base[0] * shade);
-        colors[idx * 3 + 1] = Math.min(1, base[1] * shade + foodBoost);
-        colors[idx * 3 + 2] = Math.min(1, base[2] * shade + foodBoost * 0.3);
+        colAttr.setXYZ(
+          idx,
+          Math.min(1, base[0] * shade),
+          Math.min(1, base[1] * shade + foodBoost),
+          Math.min(1, base[2] * shade + foodBoost * 0.3)
+        );
       }
     }
-
-    geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geom.computeVertexNormals();
-    return geom;
-  }, [terrain, foodGrid]);
+    colAttr.needsUpdate = true;
+  }, [geometry, terrain, foodGrid]);
 
   useFrame(({ clock }) => {
     if (waterMatRef.current) {
@@ -128,12 +144,13 @@ const TerrainMesh: React.FC<TerrainMeshProps> = ({ terrain, foodGrid, onSelectTi
   });
 
   const handleClick = (ev: ThreeEvent<MouseEvent>) => {
-    if (!onSelectTile) return;
+    // Ignore drag-pan clicks (delta > 5px) so scrolling/orbiting never shifts selected zone
+    if (!onSelectZone || ev.delta > 5) return;
     ev.stopPropagation();
     const p = ev.point;
     const tx = Math.max(0, Math.min(terrain.width - 1, Math.round(p.x + terrain.width / 2)));
     const ty = Math.max(0, Math.min(terrain.height - 1, Math.round(p.z + terrain.height / 2)));
-    onSelectTile(tx, ty);
+    onSelectZone(tx, ty);
   };
 
   return (
@@ -142,16 +159,124 @@ const TerrainMesh: React.FC<TerrainMeshProps> = ({ terrain, foodGrid, onSelectTi
         <meshStandardMaterial vertexColors roughness={0.88} metalness={0.08} flatShading />
       </mesh>
       <mesh position={[0, -0.08, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[terrain.width, terrain.height, 24, 24]} />
+        <planeGeometry args={[terrain.width, terrain.height, 20, 20]} />
         {/* @ts-ignore custom R3F extended material */}
         <waterShaderMaterial ref={waterMatRef} transparent />
+      </mesh>
+    </group>
+  );
+});
+
+// =========================================================================
+// 3D ZONE SELECTOR RING & TARGET BEACON
+// =========================================================================
+
+const ZoneSelector3D: React.FC<{
+  zone: { x: number; y: number; radius: number } | null;
+  terrain: TerrainPayload;
+  godMode: boolean;
+}> = ({ zone, terrain, godMode }) => {
+  const ringRef = useRef<THREE.Mesh>(null!);
+  const beaconRef = useRef<THREE.Mesh>(null!);
+
+  useFrame(({ clock }) => {
+    if (!zone) return;
+    const t = clock.elapsedTime;
+    if (ringRef.current) {
+      const pulse = 1.0 + 0.025 * Math.sin(t * 3.5);
+      ringRef.current.scale.set(pulse, pulse, 1);
+      ringRef.current.rotation.z = t * 0.25;
+    }
+    if (beaconRef.current) {
+      beaconRef.current.position.y = 2.2 + 0.25 * Math.sin(t * 3.0);
+      beaconRef.current.rotation.y = t * 1.4;
+    }
+  });
+
+  if (!zone) return null;
+  const gy = getGroundY(terrain, zone.x, zone.y);
+  const wx = zone.x - terrain.width / 2;
+  const wz = zone.y - terrain.height / 2;
+  const color = godMode ? '#F59E0B' : '#06B6D4';
+
+  return (
+    <group position={[wx, gy + 0.22, wz]}>
+      <mesh ref={ringRef} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[Math.max(0.8, zone.radius - 0.35), zone.radius, 56]} />
+        <meshBasicMaterial color={color} transparent opacity={0.85} side={THREE.DoubleSide} />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 0]}>
+        <circleGeometry args={[zone.radius, 48]} />
+        <meshBasicMaterial color={color} transparent opacity={0.10} side={THREE.DoubleSide} />
+      </mesh>
+      <mesh ref={beaconRef} position={[0, 2.2, 0]}>
+        <octahedronGeometry args={[0.38, 0]} />
+        <meshBasicMaterial color={color} wireframe />
       </mesh>
     </group>
   );
 };
 
 // =========================================================================
-// INSTANCED BLENDER GLB ENVIRONMENT ITEMS (Trees, Berry Bushes, Rocks, Crystals, Organic)
+// ATMOSPHERIC WEATHER PARTICLES (Rain / Snow driven by live ClimateState)
+// =========================================================================
+
+const WeatherParticles3D: React.FC<{ climate?: ClimateState; terrain: TerrainPayload }> = ({ climate, terrain }) => {
+  const pointsRef = useRef<THREE.Points>(null!);
+  const count = 420;
+  const isRain = (climate?.rainfall ?? 0) > 0.52 || climate?.season_name === 'Winter';
+  const isSnow = climate?.season_name === 'Winter' && (climate?.global_temp ?? 0.5) < 0.38;
+
+  const positions = useMemo(() => {
+    const arr = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      arr[i * 3] = (Math.random() - 0.5) * terrain.width;
+      arr[i * 3 + 1] = Math.random() * 22;
+      arr[i * 3 + 2] = (Math.random() - 0.5) * terrain.height;
+    }
+    return arr;
+  }, [terrain.width, terrain.height]);
+
+  useFrame((_, delta) => {
+    if (!pointsRef.current || !isRain) return;
+    const pos = pointsRef.current.geometry.attributes.position as THREE.BufferAttribute;
+    const speed = isSnow ? 3.5 : 14.0;
+    const wx = (climate?.wind?.[0] ?? 0) * 3.0;
+    const wz = (climate?.wind?.[1] ?? 0) * 3.0;
+    for (let i = 0; i < count; i++) {
+      let x = pos.getX(i) + wx * delta;
+      let y = pos.getY(i) - speed * delta;
+      let z = pos.getZ(i) + wz * delta;
+      if (y < 0) y = 22;
+      if (x > terrain.width / 2) x = -terrain.width / 2;
+      if (x < -terrain.width / 2) x = terrain.width / 2;
+      if (z > terrain.height / 2) z = -terrain.height / 2;
+      if (z < -terrain.height / 2) z = terrain.height / 2;
+      pos.setXYZ(i, x, y, z);
+    }
+    pos.needsUpdate = true;
+  });
+
+  if (!isRain) return null;
+
+  return (
+    <points ref={pointsRef}>
+      <bufferGeometry>
+        <bufferAttribute attach="attributes-position" count={count} array={positions} itemSize={3} />
+      </bufferGeometry>
+      <pointsMaterial
+        size={isSnow ? 0.24 : 0.14}
+        color={isSnow ? '#E2E8F0' : '#38BDF8'}
+        transparent
+        opacity={isSnow ? 0.65 : 0.42}
+        sizeAttenuation
+      />
+    </points>
+  );
+};
+
+// =========================================================================
+// INSTANCED BLENDER GLB ENVIRONMENT ITEMS
 // =========================================================================
 
 const PROP_PATHS: Record<ResourceItem['kind'], string> = {
@@ -166,7 +291,7 @@ const InstancedPropKind: React.FC<{
   kind: ResourceItem['kind'];
   items: ResourceItem[];
   terrain: TerrainPayload;
-}> = ({ kind, items, terrain }) => {
+}> = React.memo(({ kind, items, terrain }) => {
   const gltf = useGLTF(PROP_PATHS[kind]);
   const meshParts = useMemo(() => {
     const out: Array<{ geometry: THREE.BufferGeometry; material: THREE.Material }> = [];
@@ -223,9 +348,9 @@ const InstancedPropKind: React.FC<{
       ))}
     </group>
   );
-};
+});
 
-const ResourceItemsLayer: React.FC<{ items: ResourceItem[]; terrain: TerrainPayload }> = ({ items, terrain }) => {
+const ResourceItemsLayer: React.FC<{ items: ResourceItem[]; terrain: TerrainPayload }> = React.memo(({ items, terrain }) => {
   const grouped = useMemo(() => {
     const map: Record<ResourceItem['kind'], ResourceItem[]> = {
       tree: [],
@@ -247,10 +372,10 @@ const ResourceItemsLayer: React.FC<{ items: ResourceItem[]; terrain: TerrainPayl
       ))}
     </group>
   );
-};
+});
 
 // =========================================================================
-// ARTICULATED BLENDER EVOLUTIONARY CREATURE AGENT (Animated + Carried Items + Zoom Labels)
+// ARTICULATED BLENDER EVOLUTIONARY CREATURE AGENT (Single-HTML-Portal on Selected Only!)
 // =========================================================================
 
 const ITEM_COLORS: Record<string, string> = {
@@ -282,15 +407,13 @@ const CreatureAgent: React.FC<{
   glbs: Record<number, any>;
   onSelect: (id: string) => void;
   onFocus: (pos: THREE.Vector3) => void;
-}> = ({ organism, terrain, selected, glbs, onSelect, onFocus }) => {
+}> = React.memo(({ organism, terrain, selected, glbs, onSelect, onFocus }) => {
   const rootRef = useRef<THREE.Group>(null!);
   const bodyRef = useRef<THREE.Group>(null!);
-  const labelRef = useRef<HTMLDivElement>(null);
 
   const stage = Math.max(0, Math.min(4, organism.evo_stage ?? 0));
   const gltf = glbs[stage] || glbs[0];
 
-  // Clone articulated scene graph once per stage/color so limb rotations animate independently
   const { clonedScene, partRefs } = useMemo(() => {
     const clone = gltf.scene.clone(true);
     const bodyTint = new THREE.Color(organism.color || '#06B6D4');
@@ -321,7 +444,7 @@ const CreatureAgent: React.FC<{
   const smoothPos = useRef<{ x: number; y: number; z: number; yaw: number } | null>(null);
   const phaseOffset = useMemo(() => (organism.id.charCodeAt(organism.id.length - 1) || 1) * 0.73, [organism.id]);
 
-  useFrame(({ clock, camera }) => {
+  useFrame(({ clock }) => {
     const root = rootRef.current;
     if (!root) return;
     const t = clock.elapsedTime + phaseOffset;
@@ -338,7 +461,6 @@ const CreatureAgent: React.FC<{
       smoothPos.current.x += (tx - smoothPos.current.x) * 0.18;
       smoothPos.current.y += (ty - smoothPos.current.y) * 0.18;
       smoothPos.current.z += (tz - smoothPos.current.z) * 0.18;
-      // Shortest-angle yaw lerp
       let diff = targetYaw - smoothPos.current.yaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
@@ -351,7 +473,6 @@ const CreatureAgent: React.FC<{
     const sc = Math.max(0.45, Math.min(1.05, organism.size * 0.56));
     root.scale.setScalar(sc);
 
-    // Real articulated locomotion & action poses!
     const act = organism.action;
     const isMoving = act === 'move_forage' || act === 'explore' || act === 'search' || act === 'hide';
     const isWorking = act === 'gather' || act === 'construct' || act === 'experiment' || act === 'repair';
@@ -395,17 +516,8 @@ const CreatureAgent: React.FC<{
     }
 
     if (bodyRef.current) {
-      // Subtle bounce when walking, lean forward when working/eating, or direct spine_pitch bone control
       bodyRef.current.position.y = isMoving ? Math.abs(Math.sin(t * 7.5)) * 0.05 : Math.sin(t * 2.5) * 0.015;
       bodyRef.current.rotation.x = bp?.spine_pitch ?? (isWorking ? 0.22 : isEating ? 0.18 : 0.0);
-    }
-
-    // Show zoomed-in floating badge only when camera is close or creature is selected
-    if (labelRef.current) {
-      const dist = camera.position.distanceTo(root.position);
-      const show = selected || dist < 17.5;
-      labelRef.current.style.opacity = show ? '1' : '0';
-      labelRef.current.style.pointerEvents = show ? 'auto' : 'none';
     }
   });
 
@@ -415,6 +527,7 @@ const CreatureAgent: React.FC<{
     <group
       ref={rootRef}
       onClick={(ev) => {
+        if (ev.delta > 5) return;
         ev.stopPropagation();
         onSelect(organism.id);
       }}
@@ -429,7 +542,6 @@ const CreatureAgent: React.FC<{
       <group ref={bodyRef}>
         <primitive object={clonedScene} />
 
-        {/* Carried Resource Item held beside hand */}
         {organism.carried_item && (
           <mesh position={[0.32, 0.55, 0.22]} castShadow>
             {organism.carried_item === 'wood' ? (
@@ -449,7 +561,6 @@ const CreatureAgent: React.FC<{
         )}
       </group>
 
-      {/* Action pulse ring on ground */}
       {(selected || actionColor) && (
         <mesh position={[0, 0.06, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           <ringGeometry args={[selected ? 0.55 : 0.40, selected ? 0.72 : 0.48, 24]} />
@@ -462,23 +573,21 @@ const CreatureAgent: React.FC<{
         </mesh>
       )}
 
-      {/* Zoom-in / Selected live activity HUD tag */}
-      <Html position={[0, 1.45, 0]} center distanceFactor={14} zIndexRange={[10, 0]}>
-        <div
-          ref={labelRef}
-          style={{ opacity: selected ? 1 : 0, transition: 'opacity 150ms ease' }}
-          className="px-2 py-1 rounded bg-[#111318]/90 border border-[#2A2F3A] text-[10px] font-mono-num whitespace-nowrap text-slate-100 shadow-lg select-none"
-        >
-          <span className="text-cyan-300 font-semibold">{organism.id}</span>
-          <span className="text-slate-400"> · {organism.evo_stage_label || `Stage ${stage}`}</span>
-          <div className="text-teal-300">
-            {organism.action} {organism.carried_item ? `[${organism.carried_item}]` : ''} · E:{Math.round(organism.energy)}
+      {/* Render DOM tag ONLY on the currently selected organism for buttery 60fps zooming */}
+      {selected && (
+        <Html position={[0, 1.55, 0]} center distanceFactor={14} zIndexRange={[10, 0]}>
+          <div className="px-2.5 py-1 rounded bg-[#111318]/95 border border-cyan-400/60 text-[10px] font-mono-num whitespace-nowrap text-slate-100 shadow-lg select-none">
+            <span className="text-cyan-300 font-semibold">{organism.id}</span>
+            <span className="text-slate-400"> · {organism.evo_stage_label || `Stage ${stage}`}</span>
+            <div className="text-teal-300">
+              {organism.action} {organism.carried_item ? `[${organism.carried_item}]` : ''} · E:{Math.round(organism.energy)}
+            </div>
           </div>
-        </div>
-      </Html>
+        </Html>
+      )}
     </group>
   );
-};
+});
 
 const OrganismsLayer: React.FC<{
   organisms: CompactOrganism[];
@@ -497,7 +606,7 @@ const OrganismsLayer: React.FC<{
 
   return (
     <group>
-      {organisms.slice(0, 260).map((o) => (
+      {organisms.slice(0, 220).map((o) => (
         <CreatureAgent
           key={o.id}
           organism={o}
@@ -513,49 +622,47 @@ const OrganismsLayer: React.FC<{
 };
 
 // =========================================================================
-// CONSTRUCTED STRUCTURES (Blender Shelter GLB + Special Component Variants)
+// CONSTRUCTED STRUCTURES (Memoized Blender Shelter GLB)
 // =========================================================================
 
-const StructuresLayer: React.FC<{ structures: StructureItem[]; terrain: TerrainPayload }> = ({
-  structures,
-  terrain,
-}) => {
-  const shelterGltf = useGLTF('/models/prop_shelter.glb');
+const ShelterInstance: React.FC<{ s: StructureItem; terrain: TerrainPayload; shelterScene: THREE.Group }> = React.memo(
+  ({ s, terrain, shelterScene }) => {
+    const cloned = useMemo(() => shelterScene.clone(), [shelterScene]);
+    const gy = getGroundY(terrain, s.x, s.y);
+    const wx = s.x - terrain.width / 2;
+    const wz = s.y - terrain.height / 2;
+    const hasRoof = s.components.includes('roof') || s.components.includes('wall') || s.components.includes('support');
+    const isStorage = s.components.includes('storage');
 
-  return (
-    <group>
-      {structures.slice(0, 200).map((s) => {
-        const gy = getGroundY(terrain, s.x, s.y);
-        const wx = s.x - terrain.width / 2;
-        const wz = s.y - terrain.height / 2;
-        const hasRoof = s.components.includes('roof') || s.components.includes('wall') || s.components.includes('support');
-        const isStorage = s.components.includes('storage');
+    if (hasRoof) {
+      return <primitive object={cloned} position={[wx, gy, wz]} scale={[0.85, 0.85, 0.85]} />;
+    }
 
-        if (hasRoof) {
-          return (
-            <primitive
-              key={s.structure_id}
-              object={shelterGltf.scene.clone()}
-              position={[wx, gy, wz]}
-              scale={[0.85, 0.85, 0.85]}
-            />
-          );
-        }
+    return (
+      <group position={[wx, gy + 0.22, wz]}>
+        <mesh castShadow receiveShadow>
+          <boxGeometry args={[0.72, isStorage ? 0.5 : 0.25, 0.72]} />
+          <meshStandardMaterial color={isStorage ? '#F59E0B' : '#38BDF8'} roughness={0.55} metalness={0.18} />
+        </mesh>
+      </group>
+    );
+  }
+);
 
-        return (
-          <group key={s.structure_id} position={[wx, gy + 0.22, wz]}>
-            <mesh castShadow receiveShadow>
-              <boxGeometry args={[0.72, isStorage ? 0.5 : 0.25, 0.72]} />
-              <meshStandardMaterial color={isStorage ? '#F59E0B' : '#38BDF8'} roughness={0.55} metalness={0.18} />
-            </mesh>
-          </group>
-        );
-      })}
-    </group>
-  );
-};
+const StructuresLayer: React.FC<{ structures: StructureItem[]; terrain: TerrainPayload }> = React.memo(
+  ({ structures, terrain }) => {
+    const shelterGltf = useGLTF('/models/prop_shelter.glb');
+    return (
+      <group>
+        {structures.slice(0, 200).map((s) => (
+          <ShelterInstance key={s.structure_id} s={s} terrain={terrain} shelterScene={shelterGltf.scene} />
+        ))}
+      </group>
+    );
+  }
+);
 
-const WrathVfxItem: React.FC<{ vfx: VfxEvent; terrain: TerrainPayload }> = ({ vfx, terrain }) => {
+const WrathVfxItem: React.FC<{ vfx: VfxEvent; terrain: TerrainPayload }> = React.memo(({ vfx, terrain }) => {
   const groupRef = useRef<THREE.Group>(null!);
   const projRef = useRef<THREE.Mesh>(null!);
   const ringRef = useRef<THREE.Mesh>(null!);
@@ -611,7 +718,6 @@ const WrathVfxItem: React.FC<{ vfx: VfxEvent; terrain: TerrainPayload }> = ({ vf
         (ringRef.current.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.95 * (1 - bt));
       }
     } else {
-      // earthquake, inferno, flood, plague_nova
       const bt = Math.min(1, t / 2.2);
       if (ringRef.current) {
         const pulse = vfx.kind === 'earthquake' ? 0.5 + Math.abs(Math.sin(t * 14)) * vfx.radius : 0.6 + bt * vfx.radius;
@@ -665,7 +771,7 @@ const WrathVfxItem: React.FC<{ vfx: VfxEvent; terrain: TerrainPayload }> = ({ vf
       )}
     </group>
   );
-};
+});
 
 const ActiveHazardMesh: React.FC<{ hz: HazardEvent; terrain: TerrainPayload }> = ({ hz, terrain }) => {
   const pulseRef = useRef<THREE.Mesh>(null!);
@@ -759,17 +865,17 @@ const CameraRig: React.FC<{
   useEffect(() => {
     if (focusTarget) {
       desiredTarget.current.copy(focusTarget);
-      desiredCam.current.set(focusTarget.x + 4.5, focusTarget.y + 4.2, focusTarget.z + 5.5);
+      desiredCam.current.set(focusTarget.x + 5.2, focusTarget.y + 4.8, focusTarget.z + 6.2);
       animating.current = true;
     }
   }, [focusTarget]);
 
   useFrame(() => {
     if (!animating.current || !controlsRef.current) return;
-    camera.position.lerp(desiredCam.current, 0.1);
-    controlsRef.current.target.lerp(desiredTarget.current, 0.12);
+    camera.position.lerp(desiredCam.current, 0.12);
+    controlsRef.current.target.lerp(desiredTarget.current, 0.14);
     controlsRef.current.update();
-    if (camera.position.distanceTo(desiredCam.current) < 0.2) {
+    if (camera.position.distanceTo(desiredCam.current) < 0.25) {
       animating.current = false;
     }
   });
@@ -779,6 +885,7 @@ const CameraRig: React.FC<{
 
 export interface WorldCanvas25DProps {
   terrain: TerrainPayload | null;
+  climate?: ClimateState;
   organisms: CompactOrganism[];
   structures: StructureItem[];
   communities: CommunityItem[];
@@ -787,13 +894,16 @@ export interface WorldCanvas25DProps {
   resourceItems?: ResourceItem[];
   foodGrid?: number[][];
   selectedOrganismId: string | null;
+  selectedZone: { x: number; y: number; radius: number } | null;
+  godMode: boolean;
   focusTriggerPos?: { x: number; y: number } | null;
   onSelectOrganism: (id: string) => void;
-  onSelectTile?: (x: number, y: number) => void;
+  onSelectZone?: (x: number, y: number) => void;
 }
 
 export const WorldCanvas25D: React.FC<WorldCanvas25DProps> = ({
   terrain,
+  climate,
   organisms,
   structures,
   communities,
@@ -802,9 +912,11 @@ export const WorldCanvas25D: React.FC<WorldCanvas25DProps> = ({
   resourceItems = [],
   foodGrid,
   selectedOrganismId,
+  selectedZone,
+  godMode,
   focusTriggerPos,
   onSelectOrganism,
-  onSelectTile,
+  onSelectZone,
 }) => {
   const controlsRef = useRef<any>(null);
   const [focusVec, setFocusVec] = React.useState<THREE.Vector3 | null>(null);
@@ -825,50 +937,63 @@ export const WorldCanvas25D: React.FC<WorldCanvas25DProps> = ({
   }
 
   return (
-    <Canvas
-      shadows
-      camera={{ position: [0, 26, 30], fov: 44, near: 0.3, far: 350 }}
-      dpr={[1, 2]}
-      gl={{
-        antialias: true,
-        powerPreference: 'high-performance',
-        toneMapping: THREE.ACESFilmicToneMapping,
-        toneMappingExposure: 1.08,
-      }}
-      className="h-full w-full block"
-    >
-      <color attach="background" args={['#0E1116']} />
-      <fog attach="fog" args={['#0E1116', 65, 160]} />
-      <ambientLight intensity={0.70} />
-      <directionalLight position={[28, 45, 22]} intensity={1.25} castShadow />
-      <directionalLight position={[-25, 20, -25]} intensity={0.4} color="#06B6D4" />
-
-      <AdaptiveDpr pixelated />
-      <TerrainMesh terrain={terrain} foodGrid={foodGrid} onSelectTile={onSelectTile} />
-
-      <Suspense fallback={null}>
-        <ResourceItemsLayer items={resourceItems} terrain={terrain} />
-        <StructuresLayer structures={structures} terrain={terrain} />
-        <OrganismsLayer
-          organisms={organisms}
-          terrain={terrain}
-          selectedId={selectedOrganismId}
-          onSelectOrganism={onSelectOrganism}
-          onFocusPosition={(v) => setFocusVec(v)}
+    <div className="h-full w-full touch-none overscroll-none select-none">
+      <Canvas
+        shadows
+        camera={{ position: [0, 26, 30], fov: 44, near: 0.3, far: 350 }}
+        dpr={[1, 1.75]}
+        gl={{
+          antialias: true,
+          powerPreference: 'high-performance',
+          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMappingExposure: 1.08,
+        }}
+        className="h-full w-full block"
+      >
+        <color attach="background" args={['#0E1116']} />
+        <fog attach="fog" args={['#0E1116', 70, 175]} />
+        <ambientLight intensity={climate?.season_name === 'Winter' ? 0.65 : 0.72} />
+        <directionalLight
+          position={[28, 45, 22]}
+          intensity={1.25}
+          color={climate?.season_name === 'Autumn' ? '#FDE68A' : '#FFFFFF'}
+          castShadow
         />
-      </Suspense>
+        <directionalLight position={[-25, 20, -25]} intensity={0.4} color="#06B6D4" />
 
-      <CommunitiesAndHazardsLayer communities={communities} hazards={hazards} vfxList={vfx} terrain={terrain} />
+        <AdaptiveDpr pixelated />
+        <TerrainMesh terrain={terrain} foodGrid={foodGrid} onSelectZone={onSelectZone} />
+        <ZoneSelector3D zone={selectedZone} terrain={terrain} godMode={godMode} />
+        <WeatherParticles3D climate={climate} terrain={terrain} />
 
-      <OrbitControls
-        ref={controlsRef}
-        enableDamping
-        dampingFactor={0.08}
-        maxPolarAngle={Math.PI / 2.15}
-        minDistance={2.8}
-        maxDistance={115}
-      />
-      <CameraRig focusTarget={focusVec} controlsRef={controlsRef} />
-    </Canvas>
+        <Suspense fallback={null}>
+          <ResourceItemsLayer items={resourceItems} terrain={terrain} />
+          <StructuresLayer structures={structures} terrain={terrain} />
+          <OrganismsLayer
+            organisms={organisms}
+            terrain={terrain}
+            selectedId={selectedOrganismId}
+            onSelectOrganism={onSelectOrganism}
+            onFocusPosition={(v) => setFocusVec(v)}
+          />
+        </Suspense>
+
+        <CommunitiesAndHazardsLayer communities={communities} hazards={hazards} vfxList={vfx} terrain={terrain} />
+
+        <OrbitControls
+          ref={controlsRef}
+          enableDamping
+          dampingFactor={0.055}
+          zoomSpeed={1.35}
+          panSpeed={1.25}
+          rotateSpeed={0.85}
+          screenSpacePanning
+          maxPolarAngle={Math.PI / 2.12}
+          minDistance={2.2}
+          maxDistance={120}
+        />
+        <CameraRig focusTarget={focusVec} controlsRef={controlsRef} />
+      </Canvas>
+    </div>
   );
 };

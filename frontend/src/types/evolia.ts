@@ -155,6 +155,7 @@ export interface WorldFrame {
   type: string;
   world_id: string;
   tick: number;
+  terrain_version?: number;
   running?: boolean;
   climate: ClimateState;
   metrics: SimMetricsPoint;

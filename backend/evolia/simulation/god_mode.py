@@ -64,6 +64,7 @@ def build_god_mode_actions(world: SimulationWorld) -> Dict[str, Callable[[Dict[s
                     world.env.resources["stone"][y0:y1, x0:x1][mask] = np.clip(world.env.resources["stone"][y0:y1, x0:x1][mask] + 6.0, 0, 14.0)
                     world.env.resources["minerals"][y0:y1, x0:x1][mask] = np.clip(world.env.resources["minerals"][y0:y1, x0:x1][mask] + 5.0, 0, 10.0)
 
+            world.terrain_version = getattr(world, "terrain_version", 1) + 1
             affected = int(mask.sum())
             world._log_event("god_mode", f"Divine terrain sculpt at ({cx}, {cy}) r={rad:.1f} biome={biome_name or 'keep'} delta={elev_delta:+.2f}")
             return {"status": "ok", "tiles_modified": affected, "x": cx, "y": cy, "biome": biome_name, "elevation_delta": elev_delta}
@@ -567,6 +568,9 @@ def build_god_mode_actions(world: SimulationWorld) -> Dict[str, Callable[[Dict[s
                         if ((org.x - cx) ** 2 + (org.y - cy) ** 2) <= 16.0:
                             _apply_damage_to_org(org, 500.0, "divine_smite")
 
+            if kind in ("meteor_strike", "earthquake", "inferno", "flood"):
+                world.terrain_version = getattr(world, "terrain_version", 1) + 1
+
             # Push live 3D VFX event to stream
             if not hasattr(world, "active_vfx"):
                 world.active_vfx = []
@@ -719,8 +723,27 @@ GOD_TOOL_DECLARATIONS = [
                 "learning_rate": {"type": "number"},
                 "synapse_density": {"type": "number"},
                 "boost_vitals": {"type": "boolean"},
-                "emotions": {"type": "object"},
-                "memory_target": {"type": "object"},
+                "emotions": {
+                    "type": "object",
+                    "properties": {
+                        "fear": {"type": "number"},
+                        "curiosity": {"type": "number"},
+                        "satisfaction": {"type": "number"},
+                        "frustration": {"type": "number"},
+                        "attachment": {"type": "number"},
+                        "loneliness": {"type": "number"},
+                        "stress": {"type": "number"},
+                        "excitement": {"type": "number"},
+                    },
+                },
+                "memory_target": {
+                    "type": "object",
+                    "properties": {
+                        "kind": {"type": "string"},
+                        "x": {"type": "number"},
+                        "y": {"type": "number"},
+                    },
+                },
             },
             "required": ["organism_id"],
         },
@@ -795,70 +818,213 @@ The user has explicitly authorized God Mode and wants their natural-language com
 - Report concisely what actions were executed and their exact effect."""
 
 
+def _execute_local_god_command(
+    command: str,
+    world: SimulationWorld,
+    god_handlers: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]],
+    zone_x: int,
+    zone_y: int,
+    zone_radius: float,
+    selected_org_id: Optional[str],
+) -> List[Dict[str, Any]]:
+    """Deterministic multi-intent parser guaranteeing God commands execute cleanly even offline."""
+    import re
+
+    txt = command.lower()
+    executed: List[Dict[str, Any]] = []
+
+    # Extract explicit coordinates (x, y) if mentioned, otherwise use active selected zone
+    m_xy = re.search(r"\b(\d{1,2})\s*[, ]\s*(\d{1,2})\b", txt)
+    cx = int(_clamp(int(m_xy.group(1)), 0, world.terrain.width - 1)) if m_xy else zone_x
+    cy = int(_clamp(int(m_xy.group(2)), 0, world.terrain.height - 1)) if m_xy else zone_y
+    rad = zone_radius
+
+    m_org = re.search(r"\borg-\d{5}\b", txt)
+    target_org = m_org.group(0) if m_org else (selected_org_id if ("selected" in txt or "this organism" in txt or "this creature" in txt) else None)
+    scope_target = target_org or ("all" if any(w in txt for w in ("all", "everyone", "everywhere", "entire", "universe", "world")) else "region")
+
+    def run_act(tool: str, args: Dict[str, Any]) -> None:
+        res = god_handlers[tool](args)
+        executed.append({"tool": tool, "args": args, "result": res})
+
+    # 1. Wrath & Disasters
+    if any(w in txt for w in ("meteor", "asteroid", "impact")):
+        run_act("invoke_wrath", {"kind": "meteor_strike", "x": cx, "y": cy, "radius": rad, "severity": 0.95, "organism_id": target_org or ""})
+    if any(w in txt for w in ("lightning", "thunder", "bolt", "zap")):
+        run_act("invoke_wrath", {"kind": "lightning_bolt", "x": cx, "y": cy, "radius": rad, "severity": 0.95, "organism_id": target_org or ""})
+    if any(w in txt for w in ("quake", "earthquake", "shake", "shatter")):
+        run_act("invoke_wrath", {"kind": "earthquake", "x": cx, "y": cy, "radius": rad, "severity": 0.9})
+    if any(w in txt for w in ("volcano", "inferno", "lava", "erupt", "burn", "fire")):
+        run_act("invoke_wrath", {"kind": "inferno", "x": cx, "y": cy, "radius": rad, "severity": 0.95})
+    if any(w in txt for w in ("flood", "tsunami", "deluge", "tidal")):
+        run_act("invoke_wrath", {"kind": "flood", "x": cx, "y": cy, "radius": rad, "severity": 0.9})
+    if any(w in txt for w in ("plague", "pestilence", "virus", "disease", "blight")):
+        run_act("invoke_wrath", {"kind": "plague_nova", "x": cx, "y": cy, "radius": rad, "severity": 0.9})
+    if any(w in txt for w in ("smite", "destroy", "kill", "obliterate", "wipe")) and not executed:
+        run_act("invoke_wrath", {"kind": "smite", "x": cx, "y": cy, "radius": rad, "organism_id": target_org or ""})
+
+    # 2. Boons & Banes
+    if any(w in txt for w in ("vitality", "heal", "bless", "bloom", "abundance", "energize", "revive", "boon")):
+        run_act("cast_boon", {"boon": "vitality", "organism_id": scope_target, "x": cx, "y": cy, "radius": rad})
+    if any(w in txt for w in ("genius", "smart", "intelligent", "wisdom", "illuminate", "curious")):
+        run_act("cast_boon", {"boon": "genius", "organism_id": scope_target, "x": cx, "y": cy, "radius": rad})
+    if any(w in txt for w in ("harmony", "peace", "love", "fertile", "reproduce", "baby")):
+        run_act("cast_boon", {"boon": "harmony", "organism_id": scope_target, "x": cx, "y": cy, "radius": rad})
+    if any(w in txt for w in ("mastercraft", "build", "shelter", "construct", "craft", "invent")):
+        if target_org:
+            run_act("control_brain_and_mind", {"organism_id": target_org, "forced_action": "construct"})
+        else:
+            run_act("cast_boon", {"boon": "mastercraft", "organism_id": scope_target, "x": cx, "y": cy, "radius": rad})
+    if any(w in txt for w in ("famine", "starve", "drought")):
+        run_act("cast_bane", {"bane": "famine", "organism_id": scope_target, "x": cx, "y": cy, "radius": rad})
+    if any(w in txt for w in ("discord", "madness", "chaos", "fight", "war")):
+        run_act("cast_bane", {"bane": "discord", "organism_id": scope_target, "x": cx, "y": cy, "radius": rad})
+
+    # 3. Evolutionary Posture / Human Uplift / Spawn
+    if any(w in txt for w in ("upright", "human", "sapient", "evolve", "uplift", "ascend", "stand", "stage 4", "stage 3")):
+        st = 4 if any(w in txt for w in ("4", "sapient", "human", "upright", "straight")) else 3
+        if any(w in txt for w in ("spawn", "create", "add", "summon")):
+            m_cnt = re.search(r"\b(\d{1,2})\b", txt)
+            cnt = int(m_cnt.group(1)) if m_cnt and int(m_cnt.group(1)) <= 30 else 6
+            run_act("spawn_organisms", {"x": cx, "y": cy, "count": cnt, "evo_stage": st, "new_species": True})
+        else:
+            run_act("control_bones_and_posture", {"organism_id": scope_target, "evo_stage": st})
+    elif any(w in txt for w in ("monkey", "primate", "hunched", "quadruped", "stage 0", "stage 1", "stage 2")):
+        st = 0 if "0" in txt or "quadruped" in txt else (1 if "1" in txt or "monkey" in txt or "primate" in txt else 2)
+        run_act("control_bones_and_posture", {"organism_id": scope_target, "evo_stage": st})
+    elif any(w in txt for w in ("spawn", "summon", "create")) and any(w in txt for w in ("creature", "organism", "life", "species", "being")):
+        run_act("spawn_organisms", {"x": cx, "y": cy, "count": 6, "new_species": True})
+
+    # 4. Terrain & Resources
+    if any(w in txt for w in ("forest", "tree", "trees", "woods")):
+        run_act("sculpt_terrain", {"x": cx, "y": cy, "radius": rad, "biome": "forest", "elevation_delta": 0.04})
+    if any(w in txt for w in ("mountain", "peak", "hill", "raise")):
+        run_act("sculpt_terrain", {"x": cx, "y": cy, "radius": rad, "biome": "mountain", "elevation_delta": 0.25})
+    if any(w in txt for w in ("lake", "water", "river", "ocean")):
+        run_act("sculpt_terrain", {"x": cx, "y": cy, "radius": rad, "biome": "water", "elevation_delta": -0.25})
+    if any(w in txt for w in ("food", "berry", "berries", "fruit", "grove")):
+        run_act("spawn_resources", {"kind": "food", "x": cx, "y": cy, "radius": rad, "amount": 6.0})
+    if any(w in txt for w in ("crystal", "mineral", "minerals", "gem")):
+        run_act("spawn_resources", {"kind": "minerals", "x": cx, "y": cy, "radius": rad, "amount": 6.0})
+    if any(w in txt for w in ("stone", "rock", "boulder")):
+        run_act("spawn_resources", {"kind": "stone", "x": cx, "y": cy, "radius": rad, "amount": 6.0})
+
+    # 5. Climate & Rules
+    if "winter" in txt or "freeze" in txt or "cold" in txt:
+        run_act("set_climate", {"global_temp": 0.12, "season_name": "Winter"})
+    elif "summer" in txt or "heat" in txt or "hot" in txt:
+        run_act("set_climate", {"global_temp": 0.90, "season_name": "Summer"})
+    if "rain" in txt or "storm" in txt:
+        run_act("set_climate", {"rainfall": 0.92, "humidity": 0.92})
+
+    return executed
+
+
 class GeminiGodCommandService:
     def __init__(self, db: DatabaseManager) -> None:
         self.db = db
 
-    async def execute_command(self, command: str, world: SimulationWorld) -> Dict[str, Any]:
+    async def execute_command(
+        self,
+        command: str,
+        world: SimulationWorld,
+        zone_x: Optional[int] = None,
+        zone_y: Optional[int] = None,
+        zone_radius: float = 8.0,
+        selected_organism_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         if not command or not command.strip():
             raise ValueError("Command cannot be empty.")
-        if not CONFIG.gemini_api_key:
-            return {
-                "answer": "GEMINI_API_KEY is not configured. Use the direct God Mode controls or add your key to backend/.env.",
-                "actions_executed": [],
-            }
+
+        cx = int(_clamp(float(zone_x if zone_x is not None else world.terrain.width // 2), 0, world.terrain.width - 1))
+        cy = int(_clamp(float(zone_y if zone_y is not None else world.terrain.height // 2), 0, world.terrain.height - 1))
+        rad = float(_clamp(float(zone_radius), 2.0, 24.0))
 
         ro_handlers = build_readonly_tools(world, self.db)
         god_handlers = build_god_mode_actions(world)
         all_handlers = {**ro_handlers, **god_handlers}
         all_decls = READONLY_DECLARATIONS + GOD_TOOL_DECLARATIONS
 
+        context_prompt = (
+            f"[Active Selected Zone: x={cx}, y={cy}, radius={rad:.1f}; "
+            f"Selected Organism: {selected_organism_id or 'none'}]\n"
+            f"User Command: {command.strip()}"
+        )
         actions_trace: List[Dict[str, Any]] = []
-        contents: List[Dict[str, Any]] = [{"role": "user", "parts": [{"text": command.strip()}]}]
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{CONFIG.gemini_model}:generateContent"
         t0 = time.perf_counter()
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            for _ in range(4):
-                payload = {
-                    "systemInstruction": {"parts": [{"text": GOD_SYSTEM_INSTRUCTION}]},
-                    "contents": contents,
-                    "tools": [{"functionDeclarations": all_decls}],
-                    "generationConfig": {"temperature": 0.15, "maxOutputTokens": 900},
-                }
-                resp = await client.post(url, params={"key": CONFIG.gemini_api_key}, json=payload)
-                if resp.status_code != 200:
-                    return {"answer": f"Gemini returned HTTP {resp.status_code}.", "actions_executed": actions_trace}
-                data = resp.json()
-                candidates = data.get("candidates", [])
-                if not candidates:
-                    break
-                parts = candidates[0].get("content", {}).get("parts", [])
-                contents.append({"role": "model", "parts": parts})
+        if CONFIG.gemini_api_key:
+            contents: List[Dict[str, Any]] = [{"role": "user", "parts": [{"text": context_prompt}]}]
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{CONFIG.gemini_model}:generateContent"
+            try:
+                async with httpx.AsyncClient(timeout=20.0) as client:
+                    for _ in range(4):
+                        payload = {
+                            "systemInstruction": {"parts": [{"text": GOD_SYSTEM_INSTRUCTION}]},
+                            "contents": contents,
+                            "tools": [{"functionDeclarations": all_decls}],
+                            "generationConfig": {"temperature": 0.15, "maxOutputTokens": 900},
+                        }
+                        resp = await client.post(url, params={"key": CONFIG.gemini_api_key}, json=payload)
+                        if resp.status_code != 200:
+                            break
+                        data = resp.json()
+                        candidates = data.get("candidates", [])
+                        if not candidates:
+                            break
+                        parts = candidates[0].get("content", {}).get("parts", [])
+                        contents.append({"role": "model", "parts": parts})
 
-                fn_calls = [p["functionCall"] for p in parts if "functionCall" in p]
-                if not fn_calls:
-                    txt = "\n".join(p.get("text", "") for p in parts if "text" in p).strip()
-                    return {
-                        "answer": txt or "Command executed.",
-                        "actions_executed": actions_trace,
-                        "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
-                        "tick": world.tick,
-                    }
+                        fn_calls = [p["functionCall"] for p in parts if "functionCall" in p]
+                        if not fn_calls:
+                            txt = "\n".join(p.get("text", "") for p in parts if "text" in p).strip()
+                            if actions_trace:
+                                return {
+                                    "answer": txt or "Divine command executed.",
+                                    "actions_executed": actions_trace,
+                                    "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+                                    "tick": world.tick,
+                                    "engine": "gemini",
+                                }
+                            break
 
-                fn_responses = []
-                for fc in fn_calls:
-                    name = fc.get("name", "")
-                    args = fc.get("args", {}) or {}
-                    fn = all_handlers.get(name)
-                    result = fn(args) if fn else {"error": f"Unknown tool {name}"}
-                    actions_trace.append({"tool": name, "args": args, "result": result})
-                    fn_responses.append({"functionResponse": {"name": name, "response": {"result": result}}})
-                contents.append({"role": "user", "parts": fn_responses})
+                        fn_responses = []
+                        for fc in fn_calls:
+                            name = fc.get("name", "")
+                            args = fc.get("args", {}) or {}
+                            fn = all_handlers.get(name)
+                            result = fn(args) if fn else {"error": f"Unknown tool {name}"}
+                            actions_trace.append({"tool": name, "args": args, "result": result})
+                            fn_responses.append({"functionResponse": {"name": name, "response": {"result": result}}})
+                        contents.append({"role": "user", "parts": fn_responses})
+            except Exception:
+                pass
+
+        # Fallback or completion via deterministic local God Command parser so text/voice ALWAYS works
+        if not actions_trace:
+            actions_trace = _execute_local_god_command(
+                command=command,
+                world=world,
+                god_handlers=god_handlers,
+                zone_x=cx,
+                zone_y=cy,
+                zone_radius=rad,
+                selected_org_id=selected_organism_id,
+            )
+
+        if actions_trace:
+            summary_names = ", ".join(a["tool"] for a in actions_trace)
+            return {
+                "answer": f"Executed {len(actions_trace)} divine intervention(s) [{summary_names}] around zone ({cx}, {cy}) r={rad:.0f}.",
+                "actions_executed": actions_trace,
+                "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+                "tick": world.tick,
+                "engine": "local_fallback" if len(actions_trace) else "gemini",
+            }
 
         return {
-            "answer": "Divine interventions executed.",
-            "actions_executed": actions_trace,
+            "answer": "No matching universe action recognized. Try naming a disaster (meteor, lightning, earthquake, inferno, flood, plague), boon (vitality, genius, ascension, harmony, mastercraft), terrain (forest, mountain, water, food, crystal), or spawn/uplift command.",
+            "actions_executed": [],
             "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
             "tick": world.tick,
         }

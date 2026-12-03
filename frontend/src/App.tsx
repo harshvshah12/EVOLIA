@@ -84,7 +84,8 @@ export function App() {
   const [selectedOrganismId, setSelectedOrganismId] = useState<string | null>(null);
   const [selectedProfile, setSelectedProfile] = useState<OrganismProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
-  const [selectedTile, setSelectedTile] = useState<{ x: number; y: number } | null>(null);
+  const [selectedZone, setSelectedZone] = useState<{ x: number; y: number; radius: number } | null>({ x: 32, y: 32, radius: 8 });
+  const [terrainVersion, setTerrainVersion] = useState<number>(1);
   const [focusPos, setFocusPos] = useState<{ x: number; y: number } | null>(null);
   const [snapshotNotice, setSnapshotNotice] = useState<string | null>(null);
   const [godMode, setGodMode] = useState(false);
@@ -100,6 +101,7 @@ export function App() {
       setGodMode(Boolean(h?.god_mode_enabled));
       setSummary(cur.summary);
       setTerrain(cur.terrain);
+      if (cur.terrain_version) setTerrainVersion(cur.terrain_version);
       setFrame(cur.frame);
       setRunning(cur.running);
       setSpeed(cur.ticks_per_second || 6);
@@ -126,6 +128,10 @@ export function App() {
             food_grid: msg.food_grid ?? prev?.food_grid,
             resource_items: msg.resource_items ?? prev?.resource_items,
           }));
+          if (msg.terrain_version && msg.terrain_version !== terrainVersion) {
+            setTerrainVersion(msg.terrain_version);
+            evoliaApi.getTerrain().then((t) => setTerrain(t.terrain)).catch(() => {});
+          }
           if (msg.running !== undefined) setRunning(Boolean(msg.running));
           if (msg.metrics) {
             setHistory((prev) => {
@@ -353,6 +359,7 @@ export function App() {
               <div className="relative h-[580px] rounded-xl overflow-hidden border border-[#2A2F3A] bg-[#0E1116]">
                 <WorldCanvas25D
                   terrain={terrain}
+                  climate={climate}
                   organisms={frame?.organisms || []}
                   structures={frame?.structures || []}
                   communities={frame?.communities || []}
@@ -361,9 +368,11 @@ export function App() {
                   resourceItems={frame?.resource_items || []}
                   foodGrid={frame?.food_grid}
                   selectedOrganismId={selectedOrganismId}
+                  selectedZone={selectedZone}
+                  godMode={godMode}
                   focusTriggerPos={focusPos}
                   onSelectOrganism={inspectOrganism}
-                  onSelectTile={(x, y) => setSelectedTile({ x, y })}
+                  onSelectZone={(x, y) => setSelectedZone((prev) => ({ x, y, radius: prev?.radius ?? 8 }))}
                 />
 
                 {/* Top-left floating scientific telemetry HUD */}
@@ -379,21 +388,47 @@ export function App() {
                   </div>
                 </div>
 
-                {/* Selected tile telemetry */}
-                {selectedTile && terrain && (
-                  <div className="absolute bottom-3 left-3 bg-[#111318]/95 border border-[#2A2F3A] rounded-lg px-3.5 py-2.5 text-xs font-mono-num flex items-center gap-4">
+                {/* Selected zone telemetry & radius control */}
+                {selectedZone && terrain && (
+                  <div className="absolute bottom-3 left-3 bg-[#111318]/95 border border-[#2A2F3A] rounded-lg px-3.5 py-2.5 text-xs font-mono-num flex flex-wrap items-center gap-3 max-w-[92%]">
                     <div>
-                      <span className="text-slate-400">Tile </span>
-                      <span className="text-cyan-300">({selectedTile.x}, {selectedTile.y})</span>
+                      <span className="text-slate-400">Zone </span>
+                      <span className={godMode ? 'text-amber-300 font-semibold' : 'text-cyan-300 font-semibold'}>
+                        ({selectedZone.x}, {selectedZone.y}) r={selectedZone.radius}
+                      </span>
                       <span className="text-slate-300 ml-2">
-                        {BIOME_NAMES[terrain.biome[selectedTile.y]?.[selectedTile.x] ?? 2]}
+                        {BIOME_NAMES[terrain.biome[selectedZone.y]?.[selectedZone.x] ?? 2]}
                       </span>
                     </div>
-                    <div className="text-slate-400">
-                      Elev {(terrain.elevation[selectedTile.y]?.[selectedTile.x] ?? 0).toFixed(2)} · Food{' '}
-                      {(frame?.food_grid?.[selectedTile.y]?.[selectedTile.x] ?? 0).toFixed(1)}
+                    <div className="text-slate-300">
+                      Orgs:{' '}
+                      {(frame?.organisms || []).filter(
+                        (o) => (o.x - selectedZone.x) ** 2 + (o.y - selectedZone.y) ** 2 <= selectedZone.radius ** 2
+                      ).length}{' '}
+                      · Structs:{' '}
+                      {(frame?.structures || []).filter(
+                        (s) => (s.x - selectedZone.x) ** 2 + (s.y - selectedZone.y) ** 2 <= selectedZone.radius ** 2
+                      ).length}
                     </div>
-                    <button onClick={() => setSelectedTile(null)} className="text-slate-400 hover:text-slate-100">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-slate-400">R</span>
+                      <input
+                        type="range"
+                        min={2}
+                        max={20}
+                        step={1}
+                        value={selectedZone.radius}
+                        onChange={(e) => setSelectedZone((prev) => (prev ? { ...prev, radius: Number(e.target.value) } : null))}
+                        className="w-16 accent-cyan-400"
+                      />
+                    </div>
+                    <button
+                      onClick={() => setFocusPos({ x: selectedZone.x, y: selectedZone.y })}
+                      className="px-2 py-0.5 rounded bg-[#1F232B] text-cyan-300 hover:bg-cyan-500/20"
+                    >
+                      Focus
+                    </button>
+                    <button onClick={() => setSelectedZone(null)} className="text-slate-400 hover:text-slate-100">
                       <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
@@ -418,7 +453,8 @@ export function App() {
               {godMode && (
                 <GodModeDock
                   selectedOrganismId={selectedOrganismId}
-                  selectedTile={selectedTile}
+                  selectedZone={selectedZone}
+                  onChangeZoneRadius={(r) => setSelectedZone((prev) => ({ x: prev?.x ?? 32, y: prev?.y ?? 32, radius: r }))}
                   onActionApplied={(newFrame) => {
                     if (newFrame) {
                       setFrame((prev) => ({
@@ -426,6 +462,10 @@ export function App() {
                         food_grid: newFrame.food_grid ?? prev?.food_grid,
                         resource_items: newFrame.resource_items ?? prev?.resource_items,
                       }));
+                      if (newFrame.terrain_version && newFrame.terrain_version !== terrainVersion) {
+                        setTerrainVersion(newFrame.terrain_version);
+                        evoliaApi.getTerrain().then((t) => setTerrain(t.terrain)).catch(() => {});
+                      }
                     }
                     refreshWorld();
                   }}

@@ -319,6 +319,21 @@ def test_17_god_mode_boon_bane_and_evolutionary_stages(tmp_path):
             assert wr.json()["result"]["vfx"]["kind"] == "meteor_strike"
             assert len(wr.json()["frame"]["vfx"]) >= 1
 
+            # Natural-language God text command works reliably with active zone context
+            cmd = client.post(
+                "/api/god-mode/command",
+                json={
+                    "command": "Plant a forest and uplift everyone in this zone to stage 4 upright humans",
+                    "zone_x": 24,
+                    "zone_y": 24,
+                    "zone_radius": 9,
+                },
+            )
+            assert cmd.status_code == 200
+            cdata = cmd.json()
+            assert len(cdata["actions_executed"]) >= 1
+            assert cdata["frame"]["terrain_version"] >= 2
+
             # Lock back to Observer Mode
             lk = client.post("/api/god-mode/unlock", json={"unlocked": False, "confirm": True})
             assert lk.status_code == 200

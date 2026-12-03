@@ -20,13 +20,15 @@ import { evoliaApi } from '../api/client';
 
 interface GodModeDockProps {
   selectedOrganismId: string | null;
-  selectedTile: { x: number; y: number } | null;
+  selectedZone: { x: number; y: number; radius: number } | null;
+  onChangeZoneRadius: (r: number) => void;
   onActionApplied: (frame?: any) => void;
 }
 
 export const GodModeDock: React.FC<GodModeDockProps> = ({
   selectedOrganismId,
-  selectedTile,
+  selectedZone,
+  onChangeZoneRadius,
   onActionApplied,
 }) => {
   const [command, setCommand] = useState('');
@@ -35,8 +37,9 @@ export const GodModeDock: React.FC<GodModeDockProps> = ({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [scope, setScope] = useState<'all' | 'region' | 'organism'>('region');
 
-  const tx = selectedTile?.x ?? 32;
-  const ty = selectedTile?.y ?? 32;
+  const tx = selectedZone?.x ?? 32;
+  const ty = selectedZone?.y ?? 32;
+  const rad = selectedZone?.radius ?? 8;
 
   const targetArg =
     scope === 'organism' && selectedOrganismId
@@ -64,7 +67,12 @@ export const GodModeDock: React.FC<GodModeDockProps> = ({
     setBusy(true);
     setCommand('');
     try {
-      const res = await evoliaApi.godCommand(trimmed);
+      const res = await evoliaApi.godCommand(trimmed, {
+        zone_x: tx,
+        zone_y: ty,
+        zone_radius: rad,
+        selected_organism_id: selectedOrganismId,
+      });
       setFeedback(`${res.answer} (${res.actions_executed?.length || 0} interventions applied)`);
       onActionApplied(res.frame);
     } catch (e: any) {
@@ -108,7 +116,20 @@ export const GodModeDock: React.FC<GodModeDockProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 text-xs font-mono-num">
+        <div className="flex flex-wrap items-center gap-2 text-xs font-mono-num">
+          <div className="flex items-center gap-1.5 mr-2">
+            <span className="text-slate-400">Radius:</span>
+            <input
+              type="range"
+              min={2}
+              max={20}
+              step={1}
+              value={rad}
+              onChange={(e) => onChangeZoneRadius(Number(e.target.value))}
+              className="w-20 accent-amber-400"
+            />
+            <span className="text-amber-200 w-6">{rad}</span>
+          </div>
           <span className="text-slate-400">Target:</span>
           {(['region', 'organism', 'all'] as const).map((sc) => (
             <button
@@ -121,7 +142,7 @@ export const GodModeDock: React.FC<GodModeDockProps> = ({
                   : 'bg-[#111318] border-[#2A2F3A] text-slate-400 disabled:opacity-40'
               }`}
             >
-              {sc === 'region' ? `Area (${tx},${ty})` : sc === 'organism' ? (selectedOrganismId || 'No Org') : 'All'}
+              {sc === 'region' ? `Zone (${tx},${ty}) r=${rad}` : sc === 'organism' ? (selectedOrganismId || 'No Org') : 'All'}
             </button>
           ))}
         </div>
@@ -183,7 +204,7 @@ export const GodModeDock: React.FC<GodModeDockProps> = ({
                   key={b.id}
                   disabled={busy}
                   onClick={() =>
-                    runDirect('cast_boon', { boon: b.id, organism_id: targetArg, x: tx, y: ty, radius: 9 }, `Boon: ${b.label}`)
+                    runDirect('cast_boon', { boon: b.id, organism_id: targetArg, x: tx, y: ty, radius: rad }, `Boon: ${b.label}`)
                   }
                   className="px-2 py-1 rounded bg-teal-500/10 border border-teal-500/30 text-teal-200 hover:bg-teal-500/20 flex items-center gap-1"
                 >
@@ -211,7 +232,7 @@ export const GodModeDock: React.FC<GodModeDockProps> = ({
                   key={b.id}
                   disabled={busy}
                   onClick={() =>
-                    runDirect('cast_bane', { bane: b.id, organism_id: targetArg, x: tx, y: ty, radius: 9 }, `Bane: ${b.label}`)
+                    runDirect('cast_bane', { bane: b.id, organism_id: targetArg, x: tx, y: ty, radius: rad }, `Bane: ${b.label}`)
                   }
                   className="px-2 py-1 rounded bg-rose-500/10 border border-rose-500/30 text-rose-200 hover:bg-rose-500/20 flex items-center gap-1"
                 >
@@ -248,7 +269,7 @@ export const GodModeDock: React.FC<GodModeDockProps> = ({
                         organism_id: scope === 'organism' && selectedOrganismId ? selectedOrganismId : '',
                         x: tx,
                         y: ty,
-                        radius: 8,
+                        radius: rad,
                         severity: 0.9,
                       },
                       `Wrath: ${w.label}`
@@ -270,7 +291,7 @@ export const GodModeDock: React.FC<GodModeDockProps> = ({
             <button
               disabled={busy}
               onClick={() =>
-                runDirect('sculpt_terrain', { x: tx, y: ty, radius: 6, biome: 'forest', elevation_delta: 0.05 }, 'Plant Forest')
+                runDirect('sculpt_terrain', { x: tx, y: ty, radius: rad, biome: 'forest', elevation_delta: 0.05 }, 'Plant Forest')
               }
               className="px-2 py-1 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-200 hover:bg-cyan-500/20 flex items-center gap-1"
             >
@@ -280,7 +301,7 @@ export const GodModeDock: React.FC<GodModeDockProps> = ({
             <button
               disabled={busy}
               onClick={() =>
-                runDirect('sculpt_terrain', { x: tx, y: ty, radius: 5, biome: 'mountain', elevation_delta: 0.25 }, 'Raise Mountain')
+                runDirect('sculpt_terrain', { x: tx, y: ty, radius: rad, biome: 'mountain', elevation_delta: 0.25 }, 'Raise Mountain')
               }
               className="px-2 py-1 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-200 hover:bg-cyan-500/20 flex items-center gap-1"
             >
