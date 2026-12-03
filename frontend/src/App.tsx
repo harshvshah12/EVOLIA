@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Award,
@@ -85,11 +85,18 @@ export function App() {
   const [selectedProfile, setSelectedProfile] = useState<OrganismProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [selectedZone, setSelectedZone] = useState<{ x: number; y: number; radius: number } | null>({ x: 32, y: 32, radius: 8 });
-  const [terrainVersion, setTerrainVersion] = useState<number>(1);
+  const terrainVersionRef = useRef<number>(1);
   const [focusPos, setFocusPos] = useState<{ x: number; y: number; seq: number } | null>(null);
   const [snapshotNotice, setSnapshotNotice] = useState<string | null>(null);
   const [godMode, setGodMode] = useState(false);
   const [adaptiveSpeed, setAdaptiveSpeed] = useState(true);
+
+  const syncTerrainIfChanged = useCallback((nextVersion?: number) => {
+    if (nextVersion && nextVersion !== terrainVersionRef.current) {
+      terrainVersionRef.current = nextVersion;
+      evoliaApi.getTerrain().then((t) => setTerrain(t.terrain)).catch(() => {});
+    }
+  }, []);
 
   const refreshWorld = useCallback(async () => {
     try {
@@ -102,7 +109,7 @@ export function App() {
       setGodMode(Boolean(h?.god_mode_enabled));
       setSummary(cur.summary);
       setTerrain(cur.terrain);
-      if (cur.terrain_version) setTerrainVersion(cur.terrain_version);
+      if (cur.terrain_version) terrainVersionRef.current = cur.terrain_version;
       setFrame(cur.frame);
       setRunning(cur.running);
       setSpeed(cur.ticks_per_second || 10);
@@ -121,6 +128,7 @@ export function App() {
         if (msg.type === 'world_init') {
           setSummary(msg.summary);
           setTerrain(msg.terrain);
+          if (msg.terrain_version) terrainVersionRef.current = msg.terrain_version;
           setFrame(msg.frame);
           setRunning(Boolean(msg.running));
         } else if (msg.type === 'world_frame') {
@@ -129,10 +137,7 @@ export function App() {
             food_grid: msg.food_grid ?? prev?.food_grid,
             resource_items: msg.resource_items ?? prev?.resource_items,
           }));
-          if (msg.terrain_version && msg.terrain_version !== terrainVersion) {
-            setTerrainVersion(msg.terrain_version);
-            evoliaApi.getTerrain().then((t) => setTerrain(t.terrain)).catch(() => {});
-          }
+          syncTerrainIfChanged(msg.terrain_version);
           if (msg.running !== undefined) setRunning(Boolean(msg.running));
           if (msg.metrics) {
             setHistory((prev) => {
@@ -147,7 +152,7 @@ export function App() {
       setWsConnected
     );
     return disconnect;
-  }, [refreshWorld]);
+  }, [refreshWorld, syncTerrainIfChanged]);
 
   const inspectOrganism = useCallback(async (id: string) => {
     setSelectedOrganismId(id);
@@ -488,10 +493,7 @@ export function App() {
                         food_grid: newFrame.food_grid ?? prev?.food_grid,
                         resource_items: newFrame.resource_items ?? prev?.resource_items,
                       }));
-                      if (newFrame.terrain_version && newFrame.terrain_version !== terrainVersion) {
-                        setTerrainVersion(newFrame.terrain_version);
-                        evoliaApi.getTerrain().then((t) => setTerrain(t.terrain)).catch(() => {});
-                      }
+                      syncTerrainIfChanged(newFrame.terrain_version);
                     }
                     refreshWorld();
                   }}
