@@ -233,68 +233,98 @@ def test_14_and_15_ai_tools_and_analytics_match_underlying_state():
             db.close()
 
 
-def test_16_fastapi_observer_endpoints_and_god_mode_gate():
+def test_16_fastapi_observer_endpoints_and_god_mode_gate(tmp_path):
     """Verify FastAPI routes, observer mode enforcement, and God Mode 403 gate."""
-    from evolia.main import app
+    import evolia.main as m
+    from evolia.simulation.manager import SimulationManager
+    from evolia.ai.gemini_console import GeminiObservationService
+    from evolia.simulation.god_mode import GeminiGodCommandService
 
-    with TestClient(app) as client:
-        h = client.get("/api/health")
-        assert h.status_code == 200
-        assert h.json()["mode"] == "observer_mode"
-        assert h.json()["god_mode_enabled"] is False
+    test_db = DatabaseManager(f"sqlite:///{(tmp_path / 'api_test.db').as_posix()}")
+    orig_db, orig_mgr, orig_ai, orig_god, orig_unlock = m.db, m.sim_manager, m.ai_console, m.god_console, m.god_mode_unlocked
+    m.db = test_db
+    m.sim_manager = SimulationManager(test_db)
+    m.ai_console = GeminiObservationService(test_db)
+    m.god_console = GeminiGodCommandService(test_db)
+    m.god_mode_unlocked = False
+    try:
+        with TestClient(m.app) as client:
+            h = client.get("/api/health")
+            assert h.status_code == 200
+            assert h.json()["mode"] == "observer_mode"
+            assert h.json()["god_mode_enabled"] is False
 
-        gm = client.post("/api/god-mode/intervene", json={"action": "spawn_disaster"})
-        assert gm.status_code == 403
+            gm = client.post("/api/god-mode/intervene", json={"action": "spawn_disaster"})
+            assert gm.status_code == 403
 
-        cur = client.get("/api/world/current")
-        assert cur.status_code == 200
-        data = cur.json()
-        assert "terrain" in data and "frame" in data
-        assert len(data["frame"]["organisms"]) > 0
-        assert len(data["frame"].get("resource_items", [])) > 0
+            cur = client.get("/api/world/current")
+            assert cur.status_code == 200
+            data = cur.json()
+            assert "terrain" in data and "frame" in data
+            assert len(data["frame"]["organisms"]) > 0
+            assert len(data["frame"].get("resource_items", [])) > 0
+    finally:
+        m.sim_manager.shutdown()
+        test_db.close()
+        m.db, m.sim_manager, m.ai_console, m.god_console, m.god_mode_unlocked = orig_db, orig_mgr, orig_ai, orig_god, orig_unlock
 
 
-def test_17_god_mode_boon_bane_and_evolutionary_stages():
+def test_17_god_mode_boon_bane_and_evolutionary_stages(tmp_path):
     """Verify explicit God Mode unlock, Boon/Bane actions, posture/brain overrides, and re-locking."""
-    from evolia.main import app
+    import evolia.main as m
+    from evolia.simulation.manager import SimulationManager
+    from evolia.ai.gemini_console import GeminiObservationService
+    from evolia.simulation.god_mode import GeminiGodCommandService
 
-    with TestClient(app) as client:
-        # Must unlock with confirm=True
-        u = client.post("/api/god-mode/unlock", json={"unlocked": True, "confirm": True})
-        assert u.status_code == 200
-        assert u.json()["god_mode_enabled"] is True
+    test_db = DatabaseManager(f"sqlite:///{(tmp_path / 'god_test.db').as_posix()}")
+    orig_db, orig_mgr, orig_ai, orig_god, orig_unlock = m.db, m.sim_manager, m.ai_console, m.god_console, m.god_mode_unlocked
+    m.db = test_db
+    m.sim_manager = SimulationManager(test_db)
+    m.ai_console = GeminiObservationService(test_db)
+    m.god_console = GeminiGodCommandService(test_db)
+    m.god_mode_unlocked = False
+    try:
+        with TestClient(m.app) as client:
+            # Must unlock with confirm=True
+            u = client.post("/api/god-mode/unlock", json={"unlocked": True, "confirm": True})
+            assert u.status_code == 200
+            assert u.json()["god_mode_enabled"] is True
 
-        cur = client.get("/api/world/current").json()
-        oid = cur["frame"]["organisms"][0]["id"]
+            cur = client.get("/api/world/current").json()
+            oid = cur["frame"]["organisms"][0]["id"]
 
-        # Boon of Ascension -> advances evolutionary stage
-        b = client.post("/api/god-mode/intervene", json={"action": "cast_boon", "payload": {"boon": "ascension", "organism_id": oid}})
-        assert b.status_code == 200
-        assert b.json()["result"]["affected_organisms"] == 1
+            # Boon of Ascension -> advances evolutionary stage
+            b = client.post("/api/god-mode/intervene", json={"action": "cast_boon", "payload": {"boon": "ascension", "organism_id": oid}})
+            assert b.status_code == 200
+            assert b.json()["result"]["affected_organisms"] == 1
 
-        # Bane of Discord -> affects organism
-        bn = client.post("/api/god-mode/intervene", json={"action": "cast_bane", "payload": {"bane": "discord", "organism_id": oid}})
-        assert bn.status_code == 200
+            # Bane of Discord -> affects organism
+            bn = client.post("/api/god-mode/intervene", json={"action": "cast_bane", "payload": {"bane": "discord", "organism_id": oid}})
+            assert bn.status_code == 200
 
-        # Direct posture / bone & brain control
-        p = client.post("/api/god-mode/intervene", json={"action": "control_bones_and_posture", "payload": {"organism_id": oid, "evo_stage": 4, "bone_pose": {"arm_raise": 0.6}}})
-        assert p.status_code == 200
-        br = client.post("/api/god-mode/intervene", json={"action": "control_brain_and_mind", "payload": {"organism_id": oid, "forced_action": "construct"}})
-        assert br.status_code == 200
+            # Direct posture / bone & brain control
+            p = client.post("/api/god-mode/intervene", json={"action": "control_bones_and_posture", "payload": {"organism_id": oid, "evo_stage": 4, "bone_pose": {"arm_raise": 0.6}}})
+            assert p.status_code == 200
+            br = client.post("/api/god-mode/intervene", json={"action": "control_brain_and_mind", "payload": {"organism_id": oid, "forced_action": "construct"}})
+            assert br.status_code == 200
 
-        prof = client.get(f"/api/organisms/{oid}").json()
-        assert prof["evo_stage"] == 4
-        assert prof["evo_stage_label"] == "Sapient Builder"
-        assert prof["forced_action"] == "construct"
+            prof = client.get(f"/api/organisms/{oid}").json()
+            assert prof["evo_stage"] == 4
+            assert prof["evo_stage_label"] == "Sapient Builder"
+            assert prof["forced_action"] == "construct"
 
-        # God's Wrath abilities (meteor_strike & lightning_bolt) emit VFX and cause real impact
-        wr = client.post("/api/god-mode/intervene", json={"action": "invoke_wrath", "payload": {"kind": "meteor_strike", "x": 20, "y": 20, "radius": 6}})
-        assert wr.status_code == 200
-        assert wr.json()["result"]["vfx"]["kind"] == "meteor_strike"
-        assert len(wr.json()["frame"]["vfx"]) >= 1
+            # God's Wrath abilities (meteor_strike & lightning_bolt) emit VFX and cause real impact
+            wr = client.post("/api/god-mode/intervene", json={"action": "invoke_wrath", "payload": {"kind": "meteor_strike", "x": 20, "y": 20, "radius": 6}})
+            assert wr.status_code == 200
+            assert wr.json()["result"]["vfx"]["kind"] == "meteor_strike"
+            assert len(wr.json()["frame"]["vfx"]) >= 1
 
-        # Lock back to Observer Mode
-        lk = client.post("/api/god-mode/unlock", json={"unlocked": False, "confirm": True})
-        assert lk.status_code == 200
-        assert lk.json()["god_mode_enabled"] is False
-        assert client.post("/api/god-mode/intervene", json={"action": "cast_boon", "payload": {"boon": "vitality"}}).status_code == 403
+            # Lock back to Observer Mode
+            lk = client.post("/api/god-mode/unlock", json={"unlocked": False, "confirm": True})
+            assert lk.status_code == 200
+            assert lk.json()["god_mode_enabled"] is False
+            assert client.post("/api/god-mode/intervene", json={"action": "cast_boon", "payload": {"boon": "vitality"}}).status_code == 403
+    finally:
+        m.sim_manager.shutdown()
+        test_db.close()
+        m.db, m.sim_manager, m.ai_console, m.god_console, m.god_mode_unlocked = orig_db, orig_mgr, orig_ai, orig_god, orig_unlock

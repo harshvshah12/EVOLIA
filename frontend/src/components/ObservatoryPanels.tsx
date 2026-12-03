@@ -834,16 +834,20 @@ export const HistoricalTimelinePanel: React.FC<{ onRestored: () => void }> = ({ 
                   Pop {s.population} · Species {s.species_count} · Intel {Number(s.avg_intelligence).toFixed(3)}
                 </div>
               </div>
-              <button
-                onClick={async () => {
-                  await evoliaApi.restoreSnapshot(s.snapshot_id);
-                  onRestored();
-                }}
-                className="px-3 py-1.5 rounded bg-[#232833] text-slate-200 hover:bg-cyan-500 hover:text-[#091015] flex items-center gap-1"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Restore
-              </button>
+              {s.restorable !== false ? (
+                <button
+                  onClick={async () => {
+                    await evoliaApi.restoreSnapshot(s.snapshot_id);
+                    onRestored();
+                  }}
+                  className="px-3 py-1.5 rounded bg-[#232833] text-slate-200 hover:bg-cyan-500 hover:text-[#091015] flex items-center gap-1"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Restore
+                </button>
+              ) : (
+                <span className="text-[11px] font-mono-num text-slate-500">Archived Metrics</span>
+              )}
             </div>
           ))}
         </div>

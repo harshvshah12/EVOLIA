@@ -107,6 +107,23 @@ class DatabaseManager:
             db.merge(row)
             db.commit()
 
+            # Keep only the 10 most recent full state_blobs per world so DB never bloats
+            recent_ids = [
+                r[0]
+                for r in db.query(WorldSnapshotRow.snapshot_id)
+                .filter(WorldSnapshotRow.world_id == world_id)
+                .order_by(WorldSnapshotRow.tick.desc())
+                .limit(10)
+                .all()
+            ]
+            if len(recent_ids) == 10:
+                db.query(WorldSnapshotRow).filter(
+                    WorldSnapshotRow.world_id == world_id,
+                    ~WorldSnapshotRow.snapshot_id.in_(recent_ids),
+                    WorldSnapshotRow.state_blob != "",
+                ).update({"state_blob": ""}, synchronize_session=False)
+                db.commit()
+
     def sync_simulation_entities(
         self,
         world_id: str,
@@ -334,23 +351,36 @@ class DatabaseManager:
     def list_snapshots(self, world_id: str) -> List[Dict[str, Any]]:
         with self.SessionLocal() as db:
             rows = (
-                db.query(WorldSnapshotRow)
+                db.query(
+                    WorldSnapshotRow.snapshot_id,
+                    WorldSnapshotRow.world_id,
+                    WorldSnapshotRow.tick,
+                    WorldSnapshotRow.generation_max,
+                    WorldSnapshotRow.population,
+                    WorldSnapshotRow.species_count,
+                    WorldSnapshotRow.genetic_diversity,
+                    WorldSnapshotRow.avg_intelligence,
+                    WorldSnapshotRow.metrics_json,
+                    WorldSnapshotRow.created_at,
+                    WorldSnapshotRow.state_blob != "",
+                )
                 .filter(WorldSnapshotRow.world_id == world_id)
                 .order_by(WorldSnapshotRow.tick.asc())
                 .all()
             )
             return [
                 {
-                    "snapshot_id": r.snapshot_id,
-                    "world_id": r.world_id,
-                    "tick": r.tick,
-                    "generation_max": r.generation_max,
-                    "population": r.population,
-                    "species_count": r.species_count,
-                    "genetic_diversity": r.genetic_diversity,
-                    "avg_intelligence": r.avg_intelligence,
-                    "metrics": json.loads(r.metrics_json),
-                    "created_at": r.created_at.isoformat() if r.created_at else None,
+                    "snapshot_id": r[0],
+                    "world_id": r[1],
+                    "tick": r[2],
+                    "generation_max": r[3],
+                    "population": r[4],
+                    "species_count": r[5],
+                    "genetic_diversity": r[6],
+                    "avg_intelligence": r[7],
+                    "metrics": json.loads(r[8]),
+                    "created_at": r[9].isoformat() if r[9] else None,
+                    "restorable": bool(r[10]),
                 }
                 for r in rows
             ]

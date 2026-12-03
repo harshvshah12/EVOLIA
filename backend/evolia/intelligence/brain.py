@@ -145,6 +145,8 @@ class EvoliaBrain(nn.Module):
         """Perform an actor-critic policy gradient update on accumulated experience."""
         if not learning_enabled or len(self.experience_buffer) < 6:
             return 0.0
+        if self.optimizer is None:
+            self.optimizer = torch.optim.Adam(self.parameters(), lr=self.learning_rate)
 
         batch = self.experience_buffer
         obs_t = torch.from_numpy(np.stack([s.obs for s in batch], axis=0)).float()

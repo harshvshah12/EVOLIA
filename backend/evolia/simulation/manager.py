@@ -28,7 +28,7 @@ class SimulationManager:
         existing_worlds = self.db.list_worlds()
         if existing_worlds:
             w_meta = existing_worlds[0]
-            snaps = self.db.list_snapshots(w_meta["world_id"])
+            snaps = [s for s in self.db.list_snapshots(w_meta["world_id"]) if s.get("restorable", True)]
             if snaps:
                 blob = self.db.get_snapshot_blob(snaps[-1]["snapshot_id"])
                 if blob:

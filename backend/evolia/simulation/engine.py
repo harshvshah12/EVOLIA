@@ -844,6 +844,8 @@ class SimulationWorld:
                 else:
                     org.death_cause = "vital_depletion"
                 org.add_lifetime_event(self.tick, "death", f"Died of {org.death_cause} at age {org.age}")
+                org.brain.experience_buffer.clear()
+                org.brain.optimizer = None  # Free optimizer state on deceased organisms
                 self.total_deaths += 1
                 sp = self.taxonomy.species.get(org.species_id)
                 if sp:
@@ -878,6 +880,13 @@ class SimulationWorld:
             self.civilization.detect_and_update(
                 self.tick, self.living_organisms(), self.relationships, self.construction.structures
             )
+
+        # Bound deceased organisms in memory (already persisted to SQLite organisms table)
+        if self.tick % 50 == 0 and len(self.organisms) > 550:
+            dead_ids = [oid for oid, o in self.organisms.items() if not o.alive]
+            if len(dead_ids) > 200:
+                for did in dead_ids[:-200]:
+                    del self.organisms[did]
 
         # Periodic metrics sample
         if self.tick % 5 == 0:
