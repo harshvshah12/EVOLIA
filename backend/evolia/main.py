@@ -15,11 +15,14 @@ from .ai.gemini_console import GeminiObservationService
 from .config import CONFIG
 from .db.database import DatabaseManager
 from .simulation.experiments import EXPERIMENT_PRESETS, run_controlled_experiment
+from .simulation.god_mode import GeminiGodCommandService, build_god_mode_actions
 from .simulation.manager import SimulationManager
 
 db = DatabaseManager()
 sim_manager = SimulationManager(db)
 ai_console = GeminiObservationService(db)
+god_console = GeminiGodCommandService(db)
+god_mode_unlocked: bool = CONFIG.god_mode_enabled
 
 
 @asynccontextmanager
@@ -85,6 +88,15 @@ class GodModeInterventionRequest(BaseModel):
     payload: Dict[str, Any] = Field(default_factory=dict)
 
 
+class GodModeUnlockRequest(BaseModel):
+    unlocked: bool
+    confirm: bool = False
+
+
+class GodModeCommandRequest(BaseModel):
+    command: str = Field(min_length=2, max_length=1500)
+
+
 # ---------- System & Health ----------
 
 @app.get("/api/health")
@@ -92,8 +104,8 @@ def health_check() -> Dict[str, Any]:
     world = sim_manager.get_active_world()
     return {
         "status": "ok",
-        "mode": "god_mode" if CONFIG.god_mode_enabled else "observer_mode",
-        "god_mode_enabled": CONFIG.god_mode_enabled,
+        "mode": "god_mode" if god_mode_unlocked else "observer_mode",
+        "god_mode_enabled": god_mode_unlocked,
         "running": sim_manager.running,
         "active_world_id": world.world_id,
         "tick": world.tick,
@@ -147,10 +159,13 @@ def activate_world(world_id: str) -> Dict[str, Any]:
 @app.get("/api/world/current")
 def get_current_world() -> Dict[str, Any]:
     world = sim_manager.get_active_world()
+    frame = world.live_frame_payload()
+    if frame.get("resource_items") is None:
+        frame["resource_items"] = world.env.visual_resource_items()
     return {
         "summary": world.current_summary(),
         "terrain": world.terrain.to_compact_payload(),
-        "frame": world.live_frame_payload(),
+        "frame": frame,
         "running": sim_manager.running,
         "ticks_per_second": world.config.ticks_per_second,
     }
@@ -362,14 +377,42 @@ async def ai_ask(req: AiAskRequest) -> Dict[str, Any]:
 
 # ---------- Extensible Observer / God Mode Gate ----------
 
+@app.post("/api/god-mode/unlock")
+def toggle_god_mode(req: GodModeUnlockRequest) -> Dict[str, Any]:
+    global god_mode_unlocked
+    if req.unlocked and not req.confirm:
+        raise HTTPException(status_code=400, detail="Explicit confirmation required to unlock God Mode.")
+    god_mode_unlocked = req.unlocked
+    return {"god_mode_enabled": god_mode_unlocked, "mode": "god_mode" if god_mode_unlocked else "observer_mode"}
+
+
 @app.post("/api/god-mode/intervene")
 def god_mode_intervene(req: GodModeInterventionRequest) -> Dict[str, Any]:
-    if not CONFIG.god_mode_enabled:
+    if not god_mode_unlocked:
         raise HTTPException(
             status_code=403,
-            detail="God Mode is disabled in Observer Mode. Set EVOLIA_GOD_MODE_ENABLED=true and confirm intervention policy to unlock.",
+            detail="God Mode is disabled in Observer Mode. Unlock God Mode first to invoke divine interventions.",
         )
-    return {"status": "accepted_stub", "action": req.action}
+    world = sim_manager.get_active_world()
+    actions = build_god_mode_actions(world)
+    fn = actions.get(req.action)
+    if fn is None:
+        raise HTTPException(status_code=400, detail=f"Unknown God Mode action '{req.action}'")
+    res = fn(req.payload)
+    return {"status": "executed", "action": req.action, "result": res, "frame": world.live_frame_payload()}
+
+
+@app.post("/api/god-mode/command")
+async def god_mode_command(req: GodModeCommandRequest) -> Dict[str, Any]:
+    if not god_mode_unlocked:
+        raise HTTPException(
+            status_code=403,
+            detail="God Mode is disabled in Observer Mode. Unlock God Mode before issuing commands.",
+        )
+    world = sim_manager.get_active_world()
+    res = await god_console.execute_command(req.command, world)
+    res["frame"] = world.live_frame_payload()
+    return res
 
 
 # ---------- Real-Time WebSocket Stream ----------
@@ -381,12 +424,15 @@ async def world_stream(websocket: WebSocket) -> None:
     try:
         # Send initial terrain + frame immediately
         world = sim_manager.get_active_world()
+        init_frame = world.live_frame_payload()
+        if init_frame.get("resource_items") is None:
+            init_frame["resource_items"] = world.env.visual_resource_items()
         await websocket.send_json(
             {
                 "type": "world_init",
                 "summary": world.current_summary(),
                 "terrain": world.terrain.to_compact_payload(),
-                "frame": world.live_frame_payload(),
+                "frame": init_frame,
                 "running": sim_manager.running,
             }
         )

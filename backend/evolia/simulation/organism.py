@@ -44,6 +44,7 @@ class Organism:
     community_id: Optional[str] = None
     role: str = "juvenile"
     last_action: str = "explore"
+    heading: float = 0.0
     last_signal: Optional[int] = None
     last_signal_tick: int = -100
     repro_cooldown: int = 0
@@ -74,6 +75,11 @@ class Organism:
     social_transmissions: int = 0
     intelligence_score: float = 0.0
     fitness_score: float = 0.0
+    evo_stage: int = 0
+    evo_stage_label: str = "Basal Quadruped"
+    evo_stage_override: Optional[int] = None
+    bone_pose_override: Optional[Dict[str, float]] = None  # spine_pitch, head_tilt, arm_raise, leg_spread
+    forced_action: Optional[str] = None
     lifecycle_stage: str = "birth"
     lifetime_events: List[Dict[str, Any]] = field(default_factory=list)
 
@@ -120,12 +126,40 @@ class Organism:
             4,
         )
 
+        # Evolutionary posture stage (0..4) derived from generation, cognitive capacity, and tool/social mastery
+        evo_progress = (
+            0.42 * min(1.0, self.generation / 8.0)
+            + 0.33 * min(1.0, self.intelligence_score / 0.65)
+            + 0.25 * min(1.0, (self.skills["construction"] + self.skills["communication"] + self.skills["innovation"] - 0.3) / 1.5)
+        )
+        stage_idx = int(max(0, min(4, round(evo_progress * 4.0))))
+        stage_names = (
+            "Basal Quadruped",
+            "Hunched Climber",
+            "Rising Hominid",
+            "Upright Walker",
+            "Sapient Builder",
+        )
+        if getattr(self, "evo_stage_override", None) is not None:
+            stage_idx = int(max(0, min(4, self.evo_stage_override)))
+        self.evo_stage = stage_idx
+        self.evo_stage_label = stage_names[stage_idx]
+
     def add_lifetime_event(self, tick: int, kind: str, detail: str) -> None:
         self.lifetime_events.append({"tick": tick, "kind": kind, "detail": detail})
         if len(self.lifetime_events) > 50:
             self.lifetime_events.pop(0)
 
     def to_compact_state(self, species_color: str = "#06B6D4", species_shape: str = "hex") -> Dict[str, Any]:
+        # Identify primary carried resource item for 3D visual display
+        carried_item: Optional[str] = None
+        carried_qty = 0.0
+        for item_k in ("food", "wood", "stone", "minerals", "organic"):
+            val = float(self.inventory.get(item_k, 0.0))
+            if val > 0.35 and val > carried_qty:
+                carried_item = item_k
+                carried_qty = val
+
         return {
             "id": self.organism_id,
             "species_id": self.species_id,
@@ -133,6 +167,7 @@ class Organism:
             "shape": species_shape,
             "x": round(self.x, 3),
             "y": round(self.y, 3),
+            "heading": round(getattr(self, "heading", 0.0), 3),
             "energy": round(self.energy, 1),
             "health": round(self.health, 1),
             "age": self.age,
@@ -145,7 +180,12 @@ class Organism:
             "emotion": self.emotions.dominant_emotion(),
             "community_id": self.community_id,
             "intel": round(self.intelligence_score, 3),
+            "evo_stage": getattr(self, "evo_stage", 0),
+            "evo_stage_label": getattr(self, "evo_stage_label", "Basal Quadruped"),
+            "bone_pose": getattr(self, "bone_pose_override", None),
             "signal": self.last_signal if (self.age - self.last_signal_tick) <= 3 else None,
+            "carried_item": carried_item,
+            "carried_qty": round(carried_qty, 2),
         }
 
     def to_full_profile(self, species_name: str, species_color: str) -> Dict[str, Any]:
@@ -177,6 +217,10 @@ class Organism:
             "last_action": self.last_action,
             "intelligence_score": self.intelligence_score,
             "fitness_score": self.fitness_score,
+            "evo_stage": getattr(self, "evo_stage", 0),
+            "evo_stage_label": getattr(self, "evo_stage_label", "Basal Quadruped"),
+            "bone_pose": getattr(self, "bone_pose_override", None),
+            "forced_action": getattr(self, "forced_action", None),
             "total_resources_gathered": round(self.total_resources_gathered, 2),
             "structures_built": self.structures_built,
             "inventions_created": self.inventions_created,

@@ -251,3 +251,44 @@ def test_16_fastapi_observer_endpoints_and_god_mode_gate():
         data = cur.json()
         assert "terrain" in data and "frame" in data
         assert len(data["frame"]["organisms"]) > 0
+        assert len(data["frame"].get("resource_items", [])) > 0
+
+
+def test_17_god_mode_boon_bane_and_evolutionary_stages():
+    """Verify explicit God Mode unlock, Boon/Bane actions, posture/brain overrides, and re-locking."""
+    from evolia.main import app
+
+    with TestClient(app) as client:
+        # Must unlock with confirm=True
+        u = client.post("/api/god-mode/unlock", json={"unlocked": True, "confirm": True})
+        assert u.status_code == 200
+        assert u.json()["god_mode_enabled"] is True
+
+        cur = client.get("/api/world/current").json()
+        oid = cur["frame"]["organisms"][0]["id"]
+
+        # Boon of Ascension -> advances evolutionary stage
+        b = client.post("/api/god-mode/intervene", json={"action": "cast_boon", "payload": {"boon": "ascension", "organism_id": oid}})
+        assert b.status_code == 200
+        assert b.json()["result"]["affected_organisms"] == 1
+
+        # Bane of Discord -> affects organism
+        bn = client.post("/api/god-mode/intervene", json={"action": "cast_bane", "payload": {"bane": "discord", "organism_id": oid}})
+        assert bn.status_code == 200
+
+        # Direct posture / bone & brain control
+        p = client.post("/api/god-mode/intervene", json={"action": "control_bones_and_posture", "payload": {"organism_id": oid, "evo_stage": 4, "bone_pose": {"arm_raise": 0.6}}})
+        assert p.status_code == 200
+        br = client.post("/api/god-mode/intervene", json={"action": "control_brain_and_mind", "payload": {"organism_id": oid, "forced_action": "construct"}})
+        assert br.status_code == 200
+
+        prof = client.get(f"/api/organisms/{oid}").json()
+        assert prof["evo_stage"] == 4
+        assert prof["evo_stage_label"] == "Sapient Builder"
+        assert prof["forced_action"] == "construct"
+
+        # Lock back to Observer Mode
+        lk = client.post("/api/god-mode/unlock", json={"unlocked": False, "confirm": True})
+        assert lk.status_code == 200
+        assert lk.json()["god_mode_enabled"] is False
+        assert client.post("/api/god-mode/intervene", json={"action": "cast_boon", "payload": {"boon": "vitality"}}).status_code == 403

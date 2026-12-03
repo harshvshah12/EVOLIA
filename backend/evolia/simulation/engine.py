@@ -314,6 +314,7 @@ class SimulationWorld:
         norm = math.hypot(dx, dy)
         if norm > 1e-5:
             dx, dy = (dx / norm) * speed, (dy / norm) * speed
+            org.heading = math.atan2(dx, dy)
         nx = float(np.clip(org.x + dx, 0.5, self.terrain.width - 1.5))
         ny = float(np.clip(org.y + dy, 0.5, self.terrain.height - 1.5))
         tx, ty = int(nx), int(ny)
@@ -372,16 +373,22 @@ class SimulationWorld:
             neighbors = self.spatial.query_radius(org.x, org.y, org.genome.genes["sensory_range"], exclude_id=org.organism_id)
             obs, best_food_pos, nearest_peer, hazard_dmg, total_shelter = self._build_observation(org, neighbors)
 
-            # Action selection via PyTorch EvoliaBrain + affective modulation
+            # Action selection via PyTorch EvoliaBrain + affective modulation (or divine forced_action override)
             action_bias = org.emotions.action_bias_vector()
             explore_eps = org.emotions.exploration_modifier() * (0.5 + 0.5 * org.genome.genes["exploration_tendency"])
-            act_idx, log_prob, _val = org.brain.select_action(
-                obs,
-                action_biases=action_bias,
-                exploration_rate=explore_eps if self.config.learning_enabled else 0.04,
-                rng=self.rng,
-                deterministic=not self.config.learning_enabled and self.rng.random() > 0.1,
-            )
+            if getattr(org, "forced_action", None) in ACTIONS:
+                from ..intelligence.brain import ACTION_TO_IDX
+                act_idx = ACTION_TO_IDX[org.forced_action]
+                log_prob = -0.1
+                org.forced_action = None
+            else:
+                act_idx, log_prob, _val = org.brain.select_action(
+                    obs,
+                    action_biases=action_bias,
+                    exploration_rate=explore_eps if self.config.learning_enabled else 0.04,
+                    rng=self.rng,
+                    deterministic=not self.config.learning_enabled and self.rng.random() > 0.1,
+                )
             action_name = ACTIONS[act_idx]
             org.last_action = action_name
             org.action_counts[action_name] = org.action_counts.get(action_name, 0) + 1
@@ -962,6 +969,7 @@ class SimulationWorld:
                 "hazards": [e.to_dict() for e in self.env.active_events],
                 "recent_events": self.events_log[-10:],
                 "food_grid": np.round(self.env.resources["food"], 1).tolist() if (self.tick % 10 == 0 or self.tick <= 2) else None,
+                "resource_items": self.env.visual_resource_items() if (self.tick % 4 == 0 or self.tick <= 2) else None,
             }
 
     def to_snapshot_blob(self) -> str:

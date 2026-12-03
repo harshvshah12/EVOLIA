@@ -21,10 +21,13 @@ import {
   SkipForward,
   Sparkles,
   Terminal,
+  Unlock,
+  Wand2,
   X,
 } from 'lucide-react';
 import { connectWorldSocket, evoliaApi } from './api/client';
 import { AiObservationConsole } from './components/AiConsoleView';
+import { GodModeDock } from './components/GodModeDock';
 import {
   AnalyticsExperimentsPanel,
   DigitalBrainLabPanel,
@@ -82,7 +85,9 @@ export function App() {
   const [selectedProfile, setSelectedProfile] = useState<OrganismProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [selectedTile, setSelectedTile] = useState<{ x: number; y: number } | null>(null);
+  const [focusPos, setFocusPos] = useState<{ x: number; y: number } | null>(null);
   const [snapshotNotice, setSnapshotNotice] = useState<string | null>(null);
+  const [godMode, setGodMode] = useState(false);
 
   const refreshWorld = useCallback(async () => {
     try {
@@ -92,6 +97,7 @@ export function App() {
         evoliaApi.getEvolution(),
       ]);
       setHealth(h);
+      setGodMode(Boolean(h?.god_mode_enabled));
       setSummary(cur.summary);
       setTerrain(cur.terrain);
       setFrame(cur.frame);
@@ -118,6 +124,7 @@ export function App() {
           setFrame((prev) => ({
             ...msg,
             food_grid: msg.food_grid ?? prev?.food_grid,
+            resource_items: msg.resource_items ?? prev?.resource_items,
           }));
           if (msg.running !== undefined) setRunning(Boolean(msg.running));
           if (msg.metrics) {
@@ -167,6 +174,12 @@ export function App() {
     const r = await evoliaApi.takeSnapshot();
     setSnapshotNotice(`Saved checkpoint at Tick ${r.tick}`);
     setTimeout(() => setSnapshotNotice(null), 3000);
+  };
+
+  const handleToggleGodMode = async () => {
+    const next = !godMode;
+    const res = await evoliaApi.unlockGodMode(next);
+    setGodMode(res.god_mode_enabled);
   };
 
   const handleSpeedChange = async (tps: number) => {
@@ -235,7 +248,9 @@ export function App() {
           </div>
           <div className="flex items-center justify-between">
             <span className="text-slate-400">Mode</span>
-            <span className="text-slate-200">OBSERVER</span>
+            <span className={godMode ? 'text-amber-300' : 'text-slate-200'}>
+              {godMode ? 'GOD MODE' : 'OBSERVER'}
+            </span>
           </div>
           <div className="flex items-center justify-between">
             <span className="text-slate-400">Tick Cost</span>
@@ -305,6 +320,19 @@ export function App() {
               <Camera className="w-3.5 h-3.5" />
               Snapshot
             </button>
+
+            <button
+              onClick={handleToggleGodMode}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
+                godMode
+                  ? 'bg-amber-500/20 border-amber-400 text-amber-200 hover:bg-amber-500/30'
+                  : 'bg-[#1F232B] border-[#2A2F3A] text-slate-300 hover:border-amber-500/50 hover:text-amber-200'
+              }`}
+              title="Toggle Observer Mode / God Mode"
+            >
+              {godMode ? <Unlock className="w-3.5 h-3.5" /> : <Wand2 className="w-3.5 h-3.5" />}
+              {godMode ? 'God Mode ON' : 'Unlock God Mode'}
+            </button>
           </div>
         </header>
 
@@ -329,8 +357,10 @@ export function App() {
                   structures={frame?.structures || []}
                   communities={frame?.communities || []}
                   hazards={frame?.hazards || []}
+                  resourceItems={frame?.resource_items || []}
                   foodGrid={frame?.food_grid}
                   selectedOrganismId={selectedOrganismId}
+                  focusTriggerPos={focusPos}
                   onSelectOrganism={inspectOrganism}
                   onSelectTile={(x, y) => setSelectedTile({ x, y })}
                 />
@@ -384,6 +414,23 @@ export function App() {
                 </div>
               </div>
 
+              {godMode && (
+                <GodModeDock
+                  selectedOrganismId={selectedOrganismId}
+                  selectedTile={selectedTile}
+                  onActionApplied={(newFrame) => {
+                    if (newFrame) {
+                      setFrame((prev) => ({
+                        ...newFrame,
+                        food_grid: newFrame.food_grid ?? prev?.food_grid,
+                        resource_items: newFrame.resource_items ?? prev?.resource_items,
+                      }));
+                    }
+                    refreshWorld();
+                  }}
+                />
+              )}
+
               {/* Quick organism selector bar below 2.5D viewport */}
               <div className="bg-[#181B21] border border-[#2A2F3A] rounded-xl p-4">
                 <div className="flex items-center justify-between mb-2.5">
@@ -401,7 +448,10 @@ export function App() {
                     .map((o) => (
                       <button
                         key={o.id}
-                        onClick={() => inspectOrganism(o.id)}
+                        onClick={() => {
+                          inspectOrganism(o.id);
+                          setFocusPos({ x: o.x, y: o.y });
+                        }}
                         className={`px-3 py-1.5 rounded-lg border text-xs font-mono-num flex items-center gap-2 transition-colors ${
                           selectedOrganismId === o.id
                             ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
@@ -410,7 +460,8 @@ export function App() {
                       >
                         <span className="w-2 h-2 rounded-full" style={{ backgroundColor: o.color }} />
                         <span>{o.id}</span>
-                        <span className="text-slate-500">E:{Math.round(o.energy)}</span>
+                        <span className="text-slate-400">S{o.evo_stage ?? 0}</span>
+                        <span className="text-slate-500">{o.action}</span>
                         <span className="text-teal-300">I:{o.intel.toFixed(2)}</span>
                       </button>
                     ))}
@@ -456,11 +507,13 @@ export function App() {
       <OrganismInspectorDrawer
         profile={selectedProfile}
         loading={profileLoading}
+        godModeEnabled={godMode}
         onClose={() => {
           setSelectedOrganismId(null);
           setSelectedProfile(null);
         }}
         onSelectOrganism={inspectOrganism}
+        onProfileUpdated={inspectOrganism}
       />
     </div>
   );

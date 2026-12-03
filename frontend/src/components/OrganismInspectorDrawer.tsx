@@ -1,22 +1,27 @@
 import React, { useState } from 'react';
-import { X, Brain, Dna, Heart, Database, GitBranch, Hammer } from 'lucide-react';
+import { X, Brain, Dna, Heart, Database, GitBranch, Hammer, Wand2 } from 'lucide-react';
+import { evoliaApi } from '../api/client';
 import { OrganismProfile } from '../types/evolia';
 import { EmotionRadar8 } from './Charts';
 
 interface Props {
   profile: OrganismProfile | null;
   loading: boolean;
+  godModeEnabled: boolean;
   onClose: () => void;
   onSelectOrganism: (id: string) => void;
+  onProfileUpdated: (id: string) => void;
 }
 
 export const OrganismInspectorDrawer: React.FC<Props> = ({
   profile,
   loading,
+  godModeEnabled,
   onClose,
   onSelectOrganism,
+  onProfileUpdated,
 }) => {
-  const [tab, setTab] = useState<'overview' | 'brain' | 'genome' | 'memory' | 'social'>('overview');
+  const [tab, setTab] = useState<'overview' | 'brain' | 'genome' | 'memory' | 'social' | 'god'>('overview');
 
   if (!profile && !loading) return null;
 
@@ -46,7 +51,7 @@ export const OrganismInspectorDrawer: React.FC<Props> = ({
           </div>
           {profile && (
             <p className="text-xs text-slate-400 mt-0.5">
-              {profile.species_name} · Gen {profile.generation} · Role: {profile.role}
+              {profile.species_name} · Gen {profile.generation} · {profile.evo_stage_label || `Stage ${profile.evo_stage ?? 0}`} · {profile.role}
             </p>
           )}
         </div>
@@ -67,13 +72,14 @@ export const OrganismInspectorDrawer: React.FC<Props> = ({
         </div>
       ) : (
         <>
-          <div className="flex border-b border-[#2A2F3A] px-2 justify-between shrink-0">
+          <div className="flex border-b border-[#2A2F3A] px-2 justify-between shrink-0 overflow-x-auto">
             {[
               { id: 'overview', label: 'Vitals', icon: Heart },
               { id: 'brain', label: 'Brain', icon: Brain },
               { id: 'genome', label: 'Genome', icon: Dna },
               { id: 'memory', label: 'Memory', icon: Database },
               { id: 'social', label: 'Lineage', icon: GitBranch },
+              ...(godModeEnabled ? [{ id: 'god', label: 'Boon/Bane', icon: Wand2 }] : []),
             ].map((t) => {
               const Icon = t.icon;
               const active = tab === t.id;
@@ -422,6 +428,120 @@ export const OrganismInspectorDrawer: React.FC<Props> = ({
                         </div>
                       ))
                     )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {tab === 'god' && godModeEnabled && (
+              <div className="space-y-4">
+                <div className="p-3.5 rounded-lg bg-[#1B1F27] border border-amber-500/35 space-y-2.5">
+                  <h4 className="text-xs uppercase tracking-wider text-teal-300 font-medium">
+                    Bestow Boon or Inflict Bane on {profile.organism_id}
+                  </h4>
+                  <div className="flex flex-wrap gap-1.5 text-xs">
+                    {['vitality', 'genius', 'ascension', 'harmony', 'mastercraft'].map((b) => (
+                      <button
+                        key={b}
+                        onClick={async () => {
+                          await evoliaApi.godIntervene('cast_boon', { boon: b, organism_id: profile.organism_id });
+                          onProfileUpdated(profile.organism_id);
+                        }}
+                        className="px-2.5 py-1 rounded bg-teal-500/15 border border-teal-500/40 text-teal-200 hover:bg-teal-500/25 capitalize"
+                      >
+                        + {b}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 text-xs pt-1">
+                    {['famine', 'plague', 'discord', 'tempest'].map((b) => (
+                      <button
+                        key={b}
+                        onClick={async () => {
+                          await evoliaApi.godIntervene('cast_bane', { bane: b, organism_id: profile.organism_id });
+                          onProfileUpdated(profile.organism_id);
+                        }}
+                        className="px-2.5 py-1 rounded bg-rose-500/15 border border-rose-500/40 text-rose-200 hover:bg-rose-500/25 capitalize"
+                      >
+                        - {b}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-lg bg-[#1B1F27] border border-[#2A2F3A] space-y-2.5">
+                  <h4 className="text-xs uppercase tracking-wider text-cyan-300 font-medium">
+                    Evolutionary Posture & Bone Pose
+                  </h4>
+                  <div className="grid grid-cols-5 gap-1 text-[11px] font-mono-num">
+                    {[0, 1, 2, 3, 4].map((st) => (
+                      <button
+                        key={st}
+                        onClick={async () => {
+                          await evoliaApi.godIntervene('control_bones_and_posture', {
+                            organism_id: profile.organism_id,
+                            evo_stage: st,
+                          });
+                          onProfileUpdated(profile.organism_id);
+                        }}
+                        className={`py-1.5 rounded border ${
+                          profile.evo_stage === st
+                            ? 'bg-cyan-500/25 border-cyan-400 text-cyan-200'
+                            : 'bg-[#14171D] border-[#262B35] text-slate-300'
+                        }`}
+                      >
+                        S{st}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="space-y-2 text-xs">
+                    {[
+                      { key: 'spine_pitch', label: 'Spine Pitch', min: -0.6, max: 1.2 },
+                      { key: 'arm_raise', label: 'Arm Raise', min: -1.2, max: 1.4 },
+                      { key: 'head_tilt', label: 'Head Tilt', min: -0.8, max: 0.8 },
+                    ].map((ctl) => (
+                      <div key={ctl.key} className="flex items-center gap-2">
+                        <span className="w-24 text-slate-400">{ctl.label}</span>
+                        <input
+                          type="range"
+                          min={ctl.min}
+                          max={ctl.max}
+                          step={0.1}
+                          defaultValue={(profile.bone_pose as any)?.[ctl.key] ?? 0}
+                          onChange={async (e) => {
+                            await evoliaApi.godIntervene('control_bones_and_posture', {
+                              organism_id: profile.organism_id,
+                              bone_pose: { [ctl.key]: Number(e.target.value) },
+                            });
+                            onProfileUpdated(profile.organism_id);
+                          }}
+                          className="flex-1 accent-cyan-500"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-lg bg-[#1B1F27] border border-[#2A2F3A] space-y-2">
+                  <h4 className="text-xs uppercase tracking-wider text-amber-300 font-medium">
+                    Command Next Action (Brain Override)
+                  </h4>
+                  <div className="flex flex-wrap gap-1.5 text-xs">
+                    {['gather', 'consume', 'construct', 'experiment', 'communicate', 'cooperate', 'explore', 'reproduce'].map((act) => (
+                      <button
+                        key={act}
+                        onClick={async () => {
+                          await evoliaApi.godIntervene('control_brain_and_mind', {
+                            organism_id: profile.organism_id,
+                            forced_action: act,
+                          });
+                          onProfileUpdated(profile.organism_id);
+                        }}
+                        className="px-2.5 py-1 rounded bg-[#14171D] border border-[#262B35] text-slate-200 hover:border-amber-400"
+                      >
+                        {act}
+                      </button>
+                    ))}
                   </div>
                 </div>
               </div>

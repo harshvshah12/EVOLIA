@@ -16,6 +16,7 @@ export interface CompactOrganism {
   shape: string;
   x: number;
   y: number;
+  heading?: number;
   energy: number;
   health: number;
   age: number;
@@ -28,13 +29,25 @@ export interface CompactOrganism {
   emotion: string;
   community_id: string | null;
   intel: number;
+  evo_stage?: number;
+  evo_stage_label?: string;
+  bone_pose?: { spine_pitch?: number; head_tilt?: number; arm_raise?: number; leg_spread?: number } | null;
   signal: number | null;
+  carried_item?: string | null;
+  carried_qty?: number;
   offspring_count?: number;
   fitness_score?: number;
   death_tick?: number | null;
   death_cause?: string | null;
   learning_updates?: number;
   inventions_created?: number;
+}
+
+export interface ResourceItem {
+  kind: 'tree' | 'food_bush' | 'rock' | 'crystal' | 'organic';
+  x: number;
+  y: number;
+  amount: number;
 }
 
 export interface StructureItem {
@@ -141,6 +154,7 @@ export interface WorldFrame {
   hazards: HazardEvent[];
   recent_events: SimEvent[];
   food_grid?: number[][];
+  resource_items?: ResourceItem[];
 }
 
 export interface WorldSummary {
@@ -249,6 +263,10 @@ export interface OrganismProfile {
   last_action: string;
   intelligence_score: number;
   fitness_score: number;
+  evo_stage?: number;
+  evo_stage_label?: string;
+  bone_pose?: { spine_pitch?: number; head_tilt?: number; arm_raise?: number; leg_spread?: number } | null;
+  forced_action?: string | null;
   total_resources_gathered: number;
   structures_built: number;
   inventions_created: number;

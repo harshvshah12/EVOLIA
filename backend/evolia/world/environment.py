@@ -312,3 +312,36 @@ class EnvironmentState:
 
     def total_resources_summary(self) -> Dict[str, float]:
         return {name: round(float(arr.sum()), 2) for name, arr in self.resources.items()}
+
+    def visual_resource_items(self) -> List[Dict[str, Any]]:
+        """
+        Return live spatial prop items (trees, food bushes, stone boulders, mineral crystals, organic tufts)
+        directly reflecting the current resource grid values.
+        """
+        items: List[Dict[str, Any]] = []
+        b = self.terrain.biome
+        h, w = self.terrain.height, self.terrain.width
+
+        # Deterministic spatial sub-sampling so dense forests stay crisp and readable in 3D
+        for y in range(0, h, 2):
+            for x in range(0, w, 2):
+                biome_id = int(b[y, x])
+                if biome_id in (BIOME_IDS["water"], BIOME_IDS["river"]):
+                    continue
+                wood_v = float(self.resources["wood"][y, x])
+                food_v = float(self.resources["food"][y, x])
+                stone_v = float(self.resources["stone"][y, x])
+                min_v = float(self.resources["minerals"][y, x])
+                org_v = float(self.resources["organic"][y, x])
+
+                if wood_v >= 2.2 and (x + y) % 4 == 0:
+                    items.append({"kind": "tree", "x": x, "y": y, "amount": round(wood_v, 2)})
+                elif min_v >= 2.4 and biome_id in (BIOME_IDS["cave"], BIOME_IDS["mountain"]):
+                    items.append({"kind": "crystal", "x": x, "y": y, "amount": round(min_v, 2)})
+                elif stone_v >= 3.2 and biome_id in (BIOME_IDS["mountain"], BIOME_IDS["cave"], BIOME_IDS["valley"]):
+                    items.append({"kind": "rock", "x": x, "y": y, "amount": round(stone_v, 2)})
+                elif food_v >= 1.8 and (x * 3 + y) % 4 != 1:
+                    items.append({"kind": "food_bush", "x": x, "y": y, "amount": round(food_v, 2)})
+                elif org_v >= 2.6 and (x + y * 3) % 6 == 0:
+                    items.append({"kind": "organic", "x": x, "y": y, "amount": round(org_v, 2)})
+        return items[:550]

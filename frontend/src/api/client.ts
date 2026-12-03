@@ -84,6 +84,24 @@ export const evoliaApi = {
       tick_observed?: number;
       error?: string;
     }>('/api/ai/ask', { method: 'POST', body: JSON.stringify({ question }) }),
+
+  unlockGodMode: (unlocked: boolean) =>
+    request<{ god_mode_enabled: boolean; mode: string }>('/api/god-mode/unlock', {
+      method: 'POST',
+      body: JSON.stringify({ unlocked, confirm: true }),
+    }),
+
+  godIntervene: (action: string, payload: Record<string, any>) =>
+    request<{ status: string; action: string; result: any; frame: any }>('/api/god-mode/intervene', {
+      method: 'POST',
+      body: JSON.stringify({ action, payload }),
+    }),
+
+  godCommand: (command: string) =>
+    request<{ answer: string; actions_executed: any[]; frame: any; tick?: number; latency_ms?: number }>(
+      '/api/god-mode/command',
+      { method: 'POST', body: JSON.stringify({ command }) }
+    ),
 };
 
 export function connectWorldSocket(onMessage: (msg: any) => void, onStatus: (connected: boolean) => void): () => void {
