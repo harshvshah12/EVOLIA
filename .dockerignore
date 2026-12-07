@@ -1,0 +1,15 @@
+.git/
+.github/
+.vercel/
+.vscode/
+**/.env
+**/.env.*
+**/*.db
+**/*.db-*
+**/__pycache__/
+**/.pytest_cache/
+frontend/
+docs/
+scripts/
+*.md
+vercel.json
