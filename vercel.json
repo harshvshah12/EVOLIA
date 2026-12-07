@@ -1,16 +1,21 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "installCommand": "cd frontend && npm install",
-  "buildCommand": "cd frontend && npm run build",
-  "outputDirectory": "frontend/dist",
+  "services": {
+    "frontend": {
+      "root": "frontend/",
+      "framework": "vite"
+    }
+  },
   "rewrites": [
     {
       "source": "/api/:path*",
       "destination": "https://evolia-engine-production.up.railway.app/api/:path*"
     },
     {
-      "source": "/((?!assets/|vite\\.svg|favicon\\.ico).*)",
-      "destination": "/index.html"
+      "source": "/(.*)",
+      "destination": {
+        "service": "frontend"
+      }
     }
   ]
 }
