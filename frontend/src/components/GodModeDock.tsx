@@ -33,6 +33,7 @@ export const GodModeDock: React.FC<GodModeDockProps> = ({
 }) => {
   const [command, setCommand] = useState('');
   const [busy, setBusy] = useState(false);
+  const [activePulseId, setActivePulseId] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [scope, setScope] = useState<'all' | 'region' | 'organism'>('region');
@@ -48,16 +49,18 @@ export const GodModeDock: React.FC<GodModeDockProps> = ({
         ? 'region'
         : 'all';
 
-  const runDirect = async (action: string, payload: Record<string, any>, label: string) => {
+  const runDirect = async (action: string, payload: Record<string, any>, label: string, pulseKey?: string) => {
     setBusy(true);
+    if (pulseKey) setActivePulseId(pulseKey);
     try {
       const res = await evoliaApi.godIntervene(action, payload);
-      setFeedback(`Executed: ${label}`);
+      setFeedback(`Dispatched on Globe: ${label}`);
       onActionApplied(res.frame);
     } catch (e: any) {
       setFeedback(`Error: ${e?.message || 'Failed'}`);
     } finally {
       setBusy(false);
+      setTimeout(() => setActivePulseId(null), 650);
     }
   };
 
@@ -204,9 +207,11 @@ export const GodModeDock: React.FC<GodModeDockProps> = ({
                   key={b.id}
                   disabled={busy}
                   onClick={() =>
-                    runDirect('cast_boon', { boon: b.id, organism_id: targetArg, x: tx, y: ty, radius: rad }, `Boon: ${b.label}`)
+                    runDirect('cast_boon', { boon: b.id, organism_id: targetArg, x: tx, y: ty, radius: rad }, `Boon: ${b.label}`, `boon-${b.id}`)
                   }
-                  className="px-2 py-1 rounded bg-teal-500/10 border border-teal-500/30 text-teal-200 hover:bg-teal-500/20 flex items-center gap-1"
+                  className={`px-2 py-1 rounded bg-teal-500/10 border border-teal-500/30 text-teal-200 hover:bg-teal-500/25 transition-all duration-150 ease-out active:scale-95 hover:-translate-y-0.5 flex items-center gap-1 ${
+                    activePulseId === `boon-${b.id}` ? 'ring-2 ring-teal-400 animate-pulse bg-teal-500/30' : ''
+                  }`}
                 >
                   <Icon className="w-3 h-3" />
                   {b.label}
@@ -232,9 +237,11 @@ export const GodModeDock: React.FC<GodModeDockProps> = ({
                   key={b.id}
                   disabled={busy}
                   onClick={() =>
-                    runDirect('cast_bane', { bane: b.id, organism_id: targetArg, x: tx, y: ty, radius: rad }, `Bane: ${b.label}`)
+                    runDirect('cast_bane', { bane: b.id, organism_id: targetArg, x: tx, y: ty, radius: rad }, `Bane: ${b.label}`, `bane-${b.id}`)
                   }
-                  className="px-2 py-1 rounded bg-rose-500/10 border border-rose-500/30 text-rose-200 hover:bg-rose-500/20 flex items-center gap-1"
+                  className={`px-2 py-1 rounded bg-rose-500/10 border border-rose-500/30 text-rose-200 hover:bg-rose-500/25 transition-all duration-150 ease-out active:scale-95 hover:-translate-y-0.5 flex items-center gap-1 ${
+                    activePulseId === `bane-${b.id}` ? 'ring-2 ring-rose-400 animate-pulse bg-rose-500/30' : ''
+                  }`}
                 >
                   <Icon className="w-3 h-3" />
                   {b.label}
@@ -272,12 +279,15 @@ export const GodModeDock: React.FC<GodModeDockProps> = ({
                         radius: rad,
                         severity: 0.9,
                       },
-                      `Wrath: ${w.label}`
+                      `Wrath: ${w.label}`,
+                      `wrath-${w.id}`
                     )
                   }
-                  className="px-2 py-1 rounded bg-orange-500/15 border border-orange-500/35 text-orange-200 hover:bg-orange-500/30 flex items-center gap-1"
+                  className={`px-2 py-1 rounded bg-orange-500/15 border border-orange-500/35 text-orange-200 hover:bg-orange-500/30 transition-all duration-150 ease-out active:scale-95 hover:-translate-y-0.5 flex items-center gap-1 ${
+                    activePulseId === `wrath-${w.id}` ? 'ring-2 ring-orange-400 animate-pulse bg-orange-500/40' : ''
+                  }`}
                 >
-                  <Icon className="w-3 h-3" />
+                  <Icon className={`w-3 h-3 ${activePulseId === `wrath-${w.id}` ? 'animate-spin' : ''}`} />
                   {w.label}
                 </button>
               );
@@ -311,9 +321,19 @@ export const GodModeDock: React.FC<GodModeDockProps> = ({
             <button
               disabled={busy}
               onClick={() =>
-                runDirect('spawn_organisms', { x: tx, y: ty, count: 6, evo_stage: 4, new_species: true }, 'Spawn Sapient Lineage')
+                runDirect('sculpt_terrain', { x: tx, y: ty, radius: rad, biome: 'coast', elevation_delta: 0.16 }, 'Raise Island Shore', 'sc-island')
               }
-              className="px-2 py-1 rounded bg-amber-500/10 border border-amber-500/30 text-amber-200 hover:bg-amber-500/20 flex items-center gap-1"
+              className="px-2 py-1 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-200 hover:bg-cyan-500/20 transition-all duration-150 active:scale-95 flex items-center gap-1"
+            >
+              <Waves className="w-3 h-3" />
+              Raise Island
+            </button>
+            <button
+              disabled={busy}
+              onClick={() =>
+                runDirect('spawn_organisms', { x: tx, y: ty, count: 6, evo_stage: 4, new_species: true }, 'Spawn Sapient Lineage', 'sc-human')
+              }
+              className="px-2 py-1 rounded bg-amber-500/10 border border-amber-500/30 text-amber-200 hover:bg-amber-500/20 transition-all duration-150 active:scale-95 flex items-center gap-1"
             >
               <Users className="w-3 h-3" />
               Spawn Stage-4 Humans

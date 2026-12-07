@@ -18,6 +18,7 @@ COMPONENT_TYPES = (
     "tunnel",
     "storage",
     "temple",
+    "vessel",
 )
 
 # Material cost per component type
@@ -30,6 +31,7 @@ COMPONENT_COSTS: Dict[str, Dict[str, float]] = {
     "tunnel": {"stone": 0.8, "minerals": 0.5},
     "storage": {"wood": 0.8, "stone": 0.4, "organic": 0.3},
     "temple": {"stone": 1.1, "minerals": 0.5, "wood": 0.4},
+    "vessel": {"wood": 1.0, "organic": 0.35},
 }
 
 PROBLEMS = (
@@ -37,6 +39,7 @@ PROBLEMS = (
     "storm_shelter",
     "food_preservation",
     "wetland_crossing",
+    "ocean_voyage",
     "perimeter_defense",
     "subterranean_extraction",
     "sacred_sanctuary",
@@ -181,10 +184,26 @@ class ConstructionEngine:
         existing_id = self.tile_index.get((x, y))
         existing = self.structures.get(existing_id) if existing_id else None
 
-        # Water rules: only platform or foundation can sit on water/river
-        if biome in (BIOME_IDS["water"], BIOME_IDS["river"]) and component not in ("platform", "foundation"):
+        # Water rules: only platform, vessel, or foundation can sit directly on water/river
+        if biome in (BIOME_IDS["water"], BIOME_IDS["river"]) and component not in ("platform", "foundation", "vessel"):
             if existing is None or ("platform" not in existing.components and "foundation" not in existing.components):
                 return False, "requires_platform_over_water"
+
+        # Vessel rules: must be built at coast, river, water, or shoreline tile adjacent to water
+        if component == "vessel" and biome not in (BIOME_IDS["water"], BIOME_IDS["river"], BIOME_IDS.get("coast", 8)):
+            h, w = self.terrain.height, self.terrain.width
+            near_water = False
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    ny = max(0, min(h - 1, y + dy))
+                    nx = (x + dx) % w
+                    if int(self.terrain.biome[ny, nx]) in (BIOME_IDS["water"], BIOME_IDS["river"]):
+                        near_water = True
+                        break
+                if near_water:
+                    break
+            if not near_water:
+                return False, "vessel_requires_coastline"
 
         # Tunnel rules: only mountain or cave tiles
         if component == "tunnel" and biome not in (BIOME_IDS["mountain"], BIOME_IDS["cave"]):
@@ -245,8 +264,10 @@ class ConstructionEngine:
         existing_id = self.tile_index.get((x, y))
         existing = self.structures.get(existing_id) if existing_id else None
 
-        if biome in (BIOME_IDS["water"], BIOME_IDS["river"]):
-            candidate = "platform"
+        if problem == "ocean_voyage":
+            candidate = "vessel"
+        elif biome in (BIOME_IDS["water"], BIOME_IDS["river"]):
+            candidate = "vessel" if inventory.get("wood", 0.0) >= 1.0 and inventory.get("organic", 0.0) >= 0.35 else "platform"
         elif biome in (BIOME_IDS["mountain"], BIOME_IDS["cave"]) and problem == "subterranean_extraction":
             candidate = "tunnel"
         elif problem == "food_preservation":

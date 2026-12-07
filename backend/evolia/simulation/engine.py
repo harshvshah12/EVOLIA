@@ -43,7 +43,7 @@ class SimulationConfig:
     seed: int = 42
     width: int = 64
     height: int = 64
-    preset: str = "temperate_archipelago"
+    preset: str = "planetary_continents"
     initial_population: int = 80
     max_population: int = 350
     scarcity_factor: float = 1.0
@@ -60,32 +60,51 @@ class SimulationConfig:
 
 
 class SpatialGrid:
-    """Fast O(1) spatial hash grid for neighbor queries across hundreds/thousands of organisms."""
+    """Fast O(1) spatial hash grid supporting longitudinal wrap-around across spherical planets."""
 
-    def __init__(self, cell_size: float = 6.0) -> None:
+    def __init__(self, cell_size: float = 6.0, world_width: Optional[float] = None) -> None:
         self.cell_size = cell_size
+        self.world_width = world_width
         self.cells: Dict[Tuple[int, int], List[Organism]] = defaultdict(list)
 
     def clear(self) -> None:
         self.cells.clear()
 
+    def _wrap_cx(self, cx: int) -> int:
+        if self.world_width and self.world_width > 0:
+            n_cols = max(1, int(math.ceil(self.world_width / self.cell_size)))
+            return cx % n_cols
+        return cx
+
     def insert(self, org: Organism) -> None:
-        cx = int(org.x // self.cell_size)
+        x = (org.x % self.world_width) if (self.world_width and self.world_width > 0) else org.x
+        cx = self._wrap_cx(int(x // self.cell_size))
         cy = int(org.y // self.cell_size)
         self.cells[(cx, cy)].append(org)
 
     def query_radius(self, x: float, y: float, radius: float, exclude_id: Optional[str] = None) -> List[Organism]:
-        cx = int(x // self.cell_size)
+        w = self.world_width if (self.world_width and self.world_width > 0) else 0.0
+        wx = (x % w) if w > 0 else x
+        cx = self._wrap_cx(int(wx // self.cell_size))
         cy = int(y // self.cell_size)
         span = int(math.ceil(radius / self.cell_size))
         r2 = radius * radius
         out: List[Organism] = []
+        seen: set = set()
         for dx in range(-span, span + 1):
+            nx_cell = self._wrap_cx(cx + dx)
             for dy in range(-span, span + 1):
-                for org in self.cells.get((cx + dx, cy + dy), ()):
+                key = (nx_cell, cy + dy)
+                if key in seen:
+                    continue
+                seen.add(key)
+                for org in self.cells.get(key, ()):
                     if org.organism_id == exclude_id or not org.alive:
                         continue
-                    dist2 = (org.x - x) ** 2 + (org.y - y) ** 2
+                    odx = abs(org.x - x)
+                    if w > 0 and odx > w * 0.5:
+                        odx = w - odx
+                    dist2 = odx * odx + (org.y - y) ** 2
                     if dist2 <= r2:
                         out.append(org)
         return out
@@ -122,7 +141,7 @@ class SimulationWorld:
         self.comms = CommunicationSystem()
         self.construction = ConstructionEngine(self.terrain)
         self.civilization = CivilizationEngine()
-        self.spatial = SpatialGrid(cell_size=6.0)
+        self.spatial = SpatialGrid(cell_size=6.0, world_width=float(self.terrain.width))
 
         self.organisms: Dict[str, Organism] = {}
         self.events_log: List[Dict[str, Any]] = []
@@ -165,7 +184,7 @@ class SimulationWorld:
         for dy in range(-2, 3):
             yy = int(np.clip(ty + dy, 0, h - 1))
             for dx in range(-2, 3):
-                xx = int(np.clip(tx + dx, 0, w - 1))
+                xx = (tx + dx) % w
                 patch[0, dy + 2, dx + 2] = min(1.0, float(self.env.resources["food"][yy, xx]) / 6.0)
                 patch[1, dy + 2, dx + 2] = min(1.0, float(self.env.resources["water"][yy, xx]) / 8.0)
                 hz, _ = self.env.hazard_at(xx, yy)
@@ -338,20 +357,36 @@ class SimulationWorld:
             if recalled is not None:
                 best_food_pos = (recalled.x, recalled.y)
 
-        fdx = ((best_food_pos[0] - org.x) / max(1.0, float(s_rad))) if best_food_pos else 0.0
-        fdy = ((best_food_pos[1] - org.y) / max(1.0, float(s_rad))) if best_food_pos else 0.0
+        fdx = 0.0
+        fdy = 0.0
+        if best_food_pos:
+            raw_dx = best_food_pos[0] - org.x
+            if abs(raw_dx) > self.terrain.width * 0.5:
+                raw_dx -= math.copysign(float(self.terrain.width), raw_dx)
+            fdx = raw_dx / max(1.0, float(s_rad))
+            fdy = (best_food_pos[1] - org.y) / max(1.0, float(s_rad))
 
-        # Nearest neighbor
+        # Nearest neighbor (with spherical longitudinal wrap)
         nearest_peer: Optional[Organism] = None
         best_d2 = 1e9
+        w_f = float(self.terrain.width)
         for nb in neighbors:
-            d2 = (nb.x - org.x) ** 2 + (nb.y - org.y) ** 2
+            odx = abs(nb.x - org.x)
+            if odx > w_f * 0.5:
+                odx = w_f - odx
+            d2 = odx ** 2 + (nb.y - org.y) ** 2
             if d2 < best_d2:
                 best_d2 = d2
                 nearest_peer = nb
 
-        ndx = ((nearest_peer.x - org.x) / max(1.0, float(s_rad))) if nearest_peer else 0.0
-        ndy = ((nearest_peer.y - org.y) / max(1.0, float(s_rad))) if nearest_peer else 0.0
+        ndx = 0.0
+        ndy = 0.0
+        if nearest_peer:
+            raw_ndx = nearest_peer.x - org.x
+            if abs(raw_ndx) > w_f * 0.5:
+                raw_ndx -= math.copysign(w_f, raw_ndx)
+            ndx = raw_ndx / max(1.0, float(s_rad))
+            ndy = (nearest_peer.y - org.y) / max(1.0, float(s_rad))
         peer_trust = self.relationships.trust_between(org.organism_id, nearest_peer.organism_id) if nearest_peer else 0.0
 
         heard_signal = 0.0
@@ -390,18 +425,31 @@ class SimulationWorld:
         return obs, best_food_pos, nearest_peer, hazard_dmg, total_shelter
 
     def _move_organism(self, org: Organism, dx: float, dy: float) -> float:
+        w = float(self.terrain.width)
+        h = float(self.terrain.height)
         speed = org.genome.genes["movement_speed"] * 0.85
         norm = math.hypot(dx, dy)
         if norm > 1e-5:
             dx, dy = (dx / norm) * speed, (dy / norm) * speed
             org.heading = math.atan2(dx, dy)
-        nx = float(np.clip(org.x + dx, 0.5, self.terrain.width - 1.5))
-        ny = float(np.clip(org.y + dy, 0.5, self.terrain.height - 1.5))
-        tx, ty = int(nx), int(ny)
-        # Water slows down unless platform exists
-        if int(self.terrain.biome[ty, tx]) == BIOME_IDS["water"] and (tx, ty) not in self.construction.tile_index:
-            nx = float(np.clip(org.x + dx * 0.25, 0.5, self.terrain.width - 1.5))
-            ny = float(np.clip(org.y + dy * 0.25, 0.5, self.terrain.height - 1.5))
+        nx = float((org.x + dx) % w)
+        ny = float(np.clip(org.y + dy, 0.8, h - 1.5))
+        tx, ty = int(nx) % self.terrain.width, int(np.clip(ny, 0, self.terrain.height - 1))
+        on_water = int(self.terrain.biome[ty, tx]) == BIOME_IDS["water"]
+        # Ocean crossing: boats ("vessel") sail fast across deep sea; unassisted swimming drags
+        if on_water and (tx, ty) not in self.construction.tile_index:
+            if getattr(org, "has_vessel", False):
+                org.is_sailing = True
+                nx = float((org.x + dx * 1.15) % w)
+                ny = float(np.clip(org.y + dy * 1.15, 0.8, h - 1.5))
+                org.x, org.y = nx, ny
+                return (0.28 * org.genome.genes["body_size"] * speed) / max(0.5, org.genome.genes["energy_efficiency"])
+            org.is_sailing = False
+            nx = float((org.x + dx * 0.25) % w)
+            ny = float(np.clip(org.y + dy * 0.25, 0.8, h - 1.5))
+            org.x, org.y = nx, ny
+            return (0.52 * org.genome.genes["body_size"] * speed) / max(0.5, org.genome.genes["energy_efficiency"])
+        org.is_sailing = False
         org.x, org.y = nx, ny
         return (0.38 * org.genome.genes["body_size"] * speed) / max(0.5, org.genome.genes["energy_efficiency"])
 
@@ -566,7 +614,10 @@ class SimulationWorld:
             # Execute chosen action with real physics, resource locks, and constraints
             if action_name == "move_forage":
                 if best_food_pos is not None:
-                    move_cost = self._move_organism(org, best_food_pos[0] - org.x, best_food_pos[1] - org.y)
+                    fdx = best_food_pos[0] - org.x
+                    if abs(fdx) > self.terrain.width * 0.5:
+                        fdx -= math.copysign(float(self.terrain.width), fdx)
+                    move_cost = self._move_organism(org, fdx, best_food_pos[1] - org.y)
                 else:
                     angle = float(self.rng.uniform(0, 2 * math.pi))
                     move_cost = self._move_organism(org, math.cos(angle), math.sin(angle))
@@ -786,8 +837,10 @@ class SimulationWorld:
                     # Identify actual problem from local state
                     if hazard_dmg > 0.15:
                         problem = "storm_shelter"
+                    elif int(self.terrain.biome[ty, tx]) == BIOME_IDS.get("coast", 8) and getattr(org, "evo_stage", 0) >= 2 and org.inventory.get("wood", 0.0) >= 1.0:
+                        problem = "ocean_voyage"
                     elif int(self.terrain.biome[ty, tx]) in (BIOME_IDS["water"], BIOME_IDS["river"]):
-                        problem = "wetland_crossing"
+                        problem = "ocean_voyage" if (getattr(org, "evo_stage", 0) >= 2 and org.inventory.get("wood", 0.0) >= 1.0) else "wetland_crossing"
                     elif int(self.terrain.biome[ty, tx]) in (BIOME_IDS["mountain"], BIOME_IDS["cave"]):
                         problem = "subterranean_extraction"
                     elif org.inventory["food"] > 2.5:
@@ -823,6 +876,8 @@ class SimulationWorld:
                     )
                     if res is not None:
                         struct, inv, is_new = res
+                        if "vessel" in struct.components:
+                            org.has_vessel = True
                         org.structures_built += 1
                         org.skills["construction"] = min(2.0, org.skills["construction"] + 0.05)
                         org.energy -= 2.5
@@ -1376,7 +1431,9 @@ class SimulationWorld:
         if not hasattr(world, "governance") or world.governance is None:
             world.governance = ModelGovernanceRegistry()
         if not hasattr(world, "spatial") or world.spatial is None:
-            world.spatial = SpatialGrid(cell_size=6.0)
+            world.spatial = SpatialGrid(cell_size=6.0, world_width=float(world.terrain.width))
+        elif getattr(world.spatial, "world_width", None) is None:
+            world.spatial.world_width = float(world.terrain.width)
         for org in world.organisms.values():
             org.brain.ensure_action_dim()
             org.memory.ensure_diff_bank()
@@ -1390,6 +1447,8 @@ class SimulationWorld:
                 ("evo_stage_override", None),
                 ("bone_pose_override", None),
                 ("forced_action", None),
+                ("has_vessel", False),
+                ("is_sailing", False),
                 ("mpc_steps", 0),
                 ("mean_world_model_error", 0.35),
                 ("last_hazard_pressure", 0.0),

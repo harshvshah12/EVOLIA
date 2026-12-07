@@ -85,6 +85,8 @@ class Organism:
     evo_stage_override: Optional[int] = None
     bone_pose_override: Optional[Dict[str, float]] = None  # spine_pitch, head_tilt, arm_raise, leg_spread
     forced_action: Optional[str] = None
+    has_vessel: bool = False
+    is_sailing: bool = False
     lifecycle_stage: str = "birth"
     lifetime_events: List[Dict[str, Any]] = field(default_factory=list)
     visited_biomes: set = field(default_factory=set)
@@ -220,6 +222,8 @@ class Organism:
             "signal": self.last_signal if (self.age - self.last_signal_tick) <= 3 else None,
             "carried_item": carried_item,
             "carried_qty": round(carried_qty, 2),
+            "has_vessel": bool(getattr(self, "has_vessel", False)),
+            "sailing": bool(getattr(self, "is_sailing", False)),
         }
 
     def to_full_profile(self, species_name: str, species_color: str) -> Dict[str, Any]:

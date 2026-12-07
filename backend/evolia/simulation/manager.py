@@ -28,27 +28,35 @@ class SimulationManager:
     def _restore_or_bootstrap(self) -> None:
         existing_worlds = self.db.list_worlds()
         if existing_worlds:
-            w_meta = existing_worlds[0]
-            snaps = [s for s in self.db.list_snapshots(w_meta["world_id"]) if s.get("restorable", True)]
-            if snaps:
-                blob = self.db.get_snapshot_blob(snaps[-1]["snapshot_id"])
-                if blob:
-                    try:
-                        world = SimulationWorld.from_snapshot_blob(blob)
-                        self.worlds[world.world_id] = world
-                        self.active_world_id = world.world_id
-                        return
-                    except Exception:
-                        pass
+            has_planetary = any(w.get("preset") == "planetary_continents" for w in existing_worlds)
+            # Upgrade legacy default pre-globe database to Gaia Continents once while preserving custom worlds
+            if has_planetary or existing_worlds[0].get("name") != "Aethelgard Genesis":
+                ordered = (
+                    sorted(existing_worlds, key=lambda w: 0 if w.get("preset") == "planetary_continents" else 1)
+                    if has_planetary
+                    else existing_worlds
+                )
+                for w_meta in ordered:
+                    snaps = [s for s in self.db.list_snapshots(w_meta["world_id"]) if s.get("restorable", True)]
+                    if snaps:
+                        blob = self.db.get_snapshot_blob(snaps[-1]["snapshot_id"])
+                        if blob:
+                            try:
+                                world = SimulationWorld.from_snapshot_blob(blob)
+                                self.worlds[world.world_id] = world
+                                self.active_world_id = world.world_id
+                                return
+                            except Exception:
+                                pass
 
-        # Create default genesis universe so EVOLIA is immediately alive on boot
+        # Create default spherical continents & oceans planet so EVOLIA boots with oceans and continents
         self.create_world(
-            name="Aethelgard Genesis",
-            seed=42,
+            name="Gaia Continents",
+            seed=108,
             width=64,
             height=64,
-            preset="temperate_archipelago",
-            initial_population=90,
+            preset="planetary_continents",
+            initial_population=100,
             auto_start=False,
         )
 

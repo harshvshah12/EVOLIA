@@ -59,7 +59,7 @@ export const UniverseOverviewPanel: React.FC<{
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('Boreal Crucible');
   const [seed, setSeed] = useState(108);
-  const [preset, setPreset] = useState('temperate_archipelago');
+  const [preset, setPreset] = useState('planetary_continents');
   const [pop, setPop] = useState(90);
   const [scarcity, setScarcity] = useState(1.0);
   const [learning, setLearning] = useState(true);
@@ -191,6 +191,7 @@ export const UniverseOverviewPanel: React.FC<{
                   onChange={(e) => setPreset(e.target.value)}
                   className="w-full px-3 py-2 rounded-lg bg-[#111318] border border-[#2A2F3A] text-slate-100"
                 >
+                  <option value="planetary_continents">Planetary Continents &amp; Oceans</option>
                   <option value="temperate_archipelago">Temperate Archipelago</option>
                   <option value="lush_basin">Lush Basin</option>
                   <option value="alpine_valleys">Alpine Valleys</option>

@@ -371,7 +371,19 @@ def build_god_mode_actions(world: SimulationWorld) -> Dict[str, Callable[[Dict[s
                 spawn_resources({"kind": rkind, "x": cx, "y": cy, "radius": rad, "amount": 4.5})
 
             world._log_event("god_mode", f"Bestowed Boon of {boon.capitalize()} upon {len(targets)} organism(s) (target={target}).")
-            return {"status": "ok", "boon": boon, "affected_organisms": len(targets)}
+            if not hasattr(world, "active_vfx"):
+                world.active_vfx = []
+            vfx_obj = {
+                "vfx_id": f"vfx-{world.tick}-{len(world.active_vfx) + 1}",
+                "kind": "boon_aura",
+                "x": cx,
+                "y": cy,
+                "radius": rad,
+                "tick": world.tick,
+                "duration": 16,
+            }
+            world.active_vfx.append(vfx_obj)
+            return {"status": "ok", "boon": boon, "affected_organisms": len(targets), "vfx": vfx_obj}
 
     def cast_bane(args: Dict[str, Any]) -> Dict[str, Any]:
         """Inflict a divine Bane (famine, tempest, wildfire, plague, discord, decay) on an organism, region, or all."""
@@ -471,6 +483,7 @@ def build_god_mode_actions(world: SimulationWorld) -> Dict[str, Callable[[Dict[s
                     org.death_tick = world.tick
                     org.death_cause = cause
                     org.lifecycle_stage = "deceased"
+                    org.brain.experience_buffer.clear()
                     org.add_lifetime_event(world.tick, "death", f"Destroyed by {cause}")
                     world.total_deaths += 1
                     sp = world.taxonomy.species.get(org.species_id)

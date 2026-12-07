@@ -3,6 +3,8 @@ export interface TerrainPayload {
   height: number;
   seed: number;
   preset: string;
+  sea_level?: number;
+  is_spherical?: boolean;
   elevation: number[][];
   biome: number[][];
   moisture: number[][];
@@ -37,6 +39,8 @@ export interface CompactOrganism {
   signal: number | null;
   carried_item?: string | null;
   carried_qty?: number;
+  has_vessel?: boolean;
+  sailing?: boolean;
   offspring_count?: number;
   fitness_score?: number;
   death_tick?: number | null;
@@ -391,4 +395,5 @@ export type NavSection =
   | 'ai'
   | 'analytics'
   | 'timeline'
+  | 'guide'
   | 'settings';

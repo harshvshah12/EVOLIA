@@ -132,16 +132,18 @@ def test_07_and_08_learning_updates_vs_disabled_learning():
 def test_09_structures_obey_construction_constraints():
     """9. Structures obey terrain, support, and material inventory constraints."""
     w = _make_world(seed=19, pop=10)
-    # Empty inventory must fail
-    ok, reason = w.construction.validate_placement("wall", 5, 5, {"wood": 0.0, "stone": 0.0})
+    land_pts = np.argwhere((w.terrain.biome != 0) & (w.terrain.biome != 1))
+    ly, lx = int(land_pts[0][0]), int(land_pts[0][1])
+
+    # Empty inventory must fail on valid terrestrial terrain
+    ok, reason = w.construction.validate_placement("wall", lx, ly, {"wood": 0.0, "stone": 0.0})
     assert not ok
     assert reason.startswith("insufficient_")
 
     # Roof without support or wall must fail even with resources
-    ok_roof, reason_roof = w.construction.validate_placement("roof", 10, 10, {"wood": 10.0, "organic": 10.0})
-    if w.terrain.biome[10, 10] not in (0, 1):
-        assert not ok_roof
-        assert reason_roof == "roof_requires_support_or_wall"
+    ok_roof, reason_roof = w.construction.validate_placement("roof", lx, ly, {"wood": 10.0, "organic": 10.0})
+    assert not ok_roof
+    assert reason_roof == "roof_requires_support_or_wall"
 
 
 def test_10_and_11_relationships_and_knowledge_transmission():
@@ -573,3 +575,55 @@ def test_23_ecological_colonization_preserves_invariants():
     inv_post = verify_simulation_invariants(w)
     assert inv_post["all_passed"] is True
     assert len(w.living_organisms()) > 0
+
+
+
+def test_24_spherical_continents_wrap_and_vessels():
+    """Verify spherical terrain has distinct continents/oceans, East-West longitudinal wrapping, and coastal vessel sailing."""
+    from evolia.world.terrain import BIOME_IDS, generate_terrain
+
+    t = generate_terrain(64, 64, seed=108, preset="planetary_continents")
+    assert t.is_spherical is True
+    ocean_frac = float((t.biome == BIOME_IDS["water"]).mean())
+    land_frac = 1.0 - ocean_frac
+    assert 0.22 <= ocean_frac <= 0.72, f"Expected real ocean basins, got ocean_frac={ocean_frac:.3f}"
+    assert land_frac >= 0.28, f"Expected distinct continents, got land_frac={land_frac:.3f}"
+
+    w = SimulationWorld(SimulationConfig(seed=108, width=64, height=64, preset="planetary_continents", initial_population=20))
+    living = w.living_organisms()
+    assert len(living) == 20
+    a, b = living[0], living[1]
+    a.x, a.y = 63.6, 30.0
+    b.x, b.y = 0.4, 30.0
+    w.spatial.clear()
+    w.spatial.insert(a)
+    w.spatial.insert(b)
+    nbrs = w.spatial.query_radius(a.x, a.y, 2.5, exclude_id=a.organism_id)
+    assert any(n.organism_id == b.organism_id for n in nbrs)
+
+    # Test vessel build & sailing speed
+    water_pts = np.argwhere(w.terrain.biome == BIOME_IDS["water"])
+    if len(water_pts) > 0:
+        wy, wx = int(water_pts[0][0]), int(water_pts[0][1])
+        a.inventory["wood"] = 3.0
+        a.inventory["organic"] = 2.0
+        res = w.construction.attempt_experiment_or_construct(
+            tick=1,
+            organism_id=a.organism_id,
+            species_id=a.species_id,
+            generation=a.generation,
+            x=wx,
+            y=wy,
+            inventory=a.inventory,
+            known_blueprints=a.known_blueprints,
+            building_efficiency=1.0,
+            preferred_material="wood",
+            problem="ocean_voyage",
+            rng=w.rng,
+            is_experiment=False,
+        )
+        assert res is not None and "vessel" in res[0].components
+        a.has_vessel = True
+        a.x, a.y = float(wx) + 0.5, float(wy) + 0.5
+        w._move_organism(a, 0.2, 0.0)
+        assert a.is_sailing is True

@@ -104,6 +104,8 @@ class EnvironmentState:
         food[b == BIOME_IDS["valley"]] = 5.5 * fert[b == BIOME_IDS["valley"]]
         food[b == BIOME_IDS["forest"]] = 4.2 * fert[b == BIOME_IDS["forest"]]
         food[b == BIOME_IDS["arid"]] = 0.9 * fert[b == BIOME_IDS["arid"]]
+        food[b == BIOME_IDS["coast"]] = 1.6 * fert[b == BIOME_IDS["coast"]]
+        food[b == BIOME_IDS["ice"]] = 0.35 * fert[b == BIOME_IDS["ice"]]
         self.resources["food"] = np.clip(food * sf, 0.0, 12.0)
 
         # Water at water/river and moist tiles
@@ -112,20 +114,24 @@ class EnvironmentState:
         water[b == BIOME_IDS["river"]] = 12.0
         water[b == BIOME_IDS["valley"]] = 2.8 * self.terrain.moisture[b == BIOME_IDS["valley"]]
         water[b == BIOME_IDS["forest"]] = 1.8 * self.terrain.moisture[b == BIOME_IDS["forest"]]
+        water[b == BIOME_IDS["coast"]] = 1.4 * self.terrain.moisture[b == BIOME_IDS["coast"]]
+        water[b == BIOME_IDS["ice"]] = 5.0
         self.resources["water"] = np.clip(water * sf, 0.0, 15.0)
 
-        # Wood in forests and valleys
+        # Wood in forests, valleys, and coasts
         wood = np.zeros_like(fert)
         wood[b == BIOME_IDS["forest"]] = 8.0
         wood[b == BIOME_IDS["valley"]] = 2.0
         wood[b == BIOME_IDS["grassland"]] = 0.6
+        wood[b == BIOME_IDS["coast"]] = 0.5
         self.resources["wood"] = np.clip(wood * sf, 0.0, 12.0)
 
-        # Stone in mountains and caves
+        # Stone in mountains, caves, and glacial moraines
         stone = np.zeros_like(fert)
         stone[b == BIOME_IDS["mountain"]] = 10.0
         stone[b == BIOME_IDS["cave"]] = 8.0
         stone[b == BIOME_IDS["valley"]] = 1.2
+        stone[b == BIOME_IDS["ice"]] = 1.6
         self.resources["stone"] = np.clip(stone * sf, 0.0, 14.0)
 
         # Organic material (fibres, hides, biomass)
@@ -133,12 +139,14 @@ class EnvironmentState:
         organic[b == BIOME_IDS["forest"]] = 4.5
         organic[b == BIOME_IDS["grassland"]] = 3.0
         organic[b == BIOME_IDS["valley"]] = 4.0
+        organic[b == BIOME_IDS["coast"]] = 1.8
         self.resources["organic"] = np.clip(organic * sf, 0.0, 10.0)
 
-        # Minerals in caves and mountains
+        # Minerals in caves, mountains, and polar ridges
         minerals = np.zeros_like(fert)
         minerals[b == BIOME_IDS["cave"]] = 7.0
         minerals[b == BIOME_IDS["mountain"]] = 4.5
+        minerals[b == BIOME_IDS["ice"]] = 1.2
         self.resources["minerals"] = np.clip(minerals * sf, 0.0, 10.0)
 
     def reset_tick_locks(self) -> None:
@@ -189,7 +197,7 @@ class EnvironmentState:
         growth_mod = max(0.25, self.climate.rainfall * 0.7 + (1.0 - abs(self.climate.global_temp - 0.55)) * 0.4)
         contam_penalty = np.clip(1.0 - self.contamination * 0.85, 0.1, 1.0)
 
-        land_food_mask = (b == BIOME_IDS["grassland"]) | (b == BIOME_IDS["valley"]) | (b == BIOME_IDS["forest"])
+        land_food_mask = (b == BIOME_IDS["grassland"]) | (b == BIOME_IDS["valley"]) | (b == BIOME_IDS["forest"]) | (b == BIOME_IDS["coast"])
         food_regen = np.where(land_food_mask, 0.045 * fert * growth_mod * sf * contam_penalty, 0.005 * sf)
         self.resources["food"] = np.clip(self.resources["food"] + food_regen, 0.0, 12.0 * sf)
 
@@ -268,40 +276,42 @@ class EnvironmentState:
         h, w = self.terrain.height, self.terrain.width
         y0 = max(0, int(ev.y - ev.radius))
         y1 = min(h, int(ev.y + ev.radius + 1))
-        x0 = max(0, int(ev.x - ev.radius))
-        x1 = min(w, int(ev.x + ev.radius + 1))
-        yy, xx = np.ogrid[y0:y1, x0:x1]
-        mask = ((xx - ev.x) ** 2 + (yy - ev.y) ** 2) <= (ev.radius ** 2)
+        yy = np.arange(y0, y1)[:, None]
+        xx = np.arange(w)[None, :]
+        dx = np.minimum(np.abs(xx - ev.x), w - np.abs(xx - ev.x))
+        mask = (dx ** 2 + (yy - ev.y) ** 2) <= (ev.radius ** 2)
 
         if ev.kind == "drought":
-            self.resources["water"][y0:y1, x0:x1][mask] *= (1.0 - 0.08 * ev.severity)
-            self.resources["food"][y0:y1, x0:x1][mask] *= (1.0 - 0.04 * ev.severity)
+            self.resources["water"][y0:y1][mask] *= (1.0 - 0.08 * ev.severity)
+            self.resources["food"][y0:y1][mask] *= (1.0 - 0.04 * ev.severity)
         elif ev.kind == "fire":
-            self.resources["wood"][y0:y1, x0:x1][mask] *= (1.0 - 0.12 * ev.severity)
-            self.resources["food"][y0:y1, x0:x1][mask] *= (1.0 - 0.10 * ev.severity)
+            self.resources["wood"][y0:y1][mask] *= (1.0 - 0.12 * ev.severity)
+            self.resources["food"][y0:y1][mask] *= (1.0 - 0.10 * ev.severity)
         elif ev.kind == "flood":
-            self.resources["water"][y0:y1, x0:x1][mask] = np.clip(
-                self.resources["water"][y0:y1, x0:x1][mask] + 0.3 * ev.severity, 0.0, 15.0
+            self.resources["water"][y0:y1][mask] = np.clip(
+                self.resources["water"][y0:y1][mask] + 0.3 * ev.severity, 0.0, 15.0
             )
         elif ev.kind == "scarcity":
-            self.resources["food"][y0:y1, x0:x1][mask] *= (1.0 - 0.06 * ev.severity)
+            self.resources["food"][y0:y1][mask] *= (1.0 - 0.06 * ev.severity)
         elif ev.kind == "contamination":
-            self.contamination[y0:y1, x0:x1][mask] = np.clip(
-                self.contamination[y0:y1, x0:x1][mask] + 0.08 * ev.severity, 0.0, 1.0
+            self.contamination[y0:y1][mask] = np.clip(
+                self.contamination[y0:y1][mask] + 0.08 * ev.severity, 0.0, 1.0
             )
         elif ev.kind == "disease":
-            self.disease_load[y0:y1, x0:x1][mask] = np.clip(
-                self.disease_load[y0:y1, x0:x1][mask] + 0.08 * ev.severity, 0.0, 1.0
+            self.disease_load[y0:y1][mask] = np.clip(
+                self.disease_load[y0:y1][mask] + 0.08 * ev.severity, 0.0, 1.0
             )
 
     def hazard_at(self, x: int, y: int) -> Tuple[float, float]:
         """Return (environmental_damage_pressure, storm_shelter_need) at (x, y)."""
-        if not (0 <= x < self.terrain.width and 0 <= y < self.terrain.height):
+        w = self.terrain.width
+        if not (0 <= x < w and 0 <= y < self.terrain.height):
             return 0.0, 0.0
         dmg = float(self.contamination[y, x] * 0.4 + self.disease_load[y, x] * 0.45)
         shelter_need = 0.0
         for ev in self.active_events:
-            d2 = (x - ev.x) ** 2 + (y - ev.y) ** 2
+            dx = min(abs(x - ev.x), w - abs(x - ev.x))
+            d2 = dx ** 2 + (y - ev.y) ** 2
             if d2 <= ev.radius ** 2:
                 if ev.kind in ("storm", "fire", "flood"):
                     dmg += 0.35 * ev.severity

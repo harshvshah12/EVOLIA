@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Award,
+  BookOpen,
   Brain,
   Building2,
   Camera,
@@ -27,6 +28,7 @@ import {
 } from 'lucide-react';
 import { connectWorldSocket, evoliaApi } from './api/client';
 import { AiObservationConsole } from './components/AiConsoleView';
+import { ArchitectureGuidePanel } from './components/ArchitectureGuidePanel';
 import { GodModeDock } from './components/GodModeDock';
 import {
   AnalyticsExperimentsPanel,
@@ -50,7 +52,7 @@ import {
   WorldSummary,
 } from './types/evolia';
 
-const BIOME_NAMES = ['Deep Water', 'River', 'Grassland', 'Forest', 'Valley', 'Mountain', 'Cave', 'Arid'];
+const BIOME_NAMES = ['Deep Ocean', 'River', 'Grassland', 'Forest', 'Valley', 'Mountain', 'Cave', 'Arid', 'Coast / Harbor', 'Polar Ice'];
 
 const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: React.ComponentType<any> }> = [
   { id: 'overview', label: 'Universe Overview', icon: Compass },
@@ -65,6 +67,7 @@ const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: React.ComponentTyp
   { id: 'ai', label: 'AI Observation Console', icon: Terminal },
   { id: 'analytics', label: 'Analytics & Experiments', icon: FlaskConical },
   { id: 'timeline', label: 'Historical Timeline', icon: Clock },
+  { id: 'guide', label: 'Guide & Outputs', icon: BookOpen },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
@@ -484,13 +487,15 @@ export function App() {
                     </div>
                     <div className="text-slate-300">
                       Orgs:{' '}
-                      {(frame?.organisms || []).filter(
-                        (o) => (o.x - selectedZone.x) ** 2 + (o.y - selectedZone.y) ** 2 <= selectedZone.radius ** 2
-                      ).length}{' '}
+                      {(frame?.organisms || []).filter((o) => {
+                        const dx = Math.min(Math.abs(o.x - selectedZone.x), terrain.width - Math.abs(o.x - selectedZone.x));
+                        return dx * dx + (o.y - selectedZone.y) ** 2 <= selectedZone.radius ** 2;
+                      }).length}{' '}
                       · Structs:{' '}
-                      {(frame?.structures || []).filter(
-                        (s) => (s.x - selectedZone.x) ** 2 + (s.y - selectedZone.y) ** 2 <= selectedZone.radius ** 2
-                      ).length}
+                      {(frame?.structures || []).filter((s) => {
+                        const dx = Math.min(Math.abs(s.x - selectedZone.x), terrain.width - Math.abs(s.x - selectedZone.x));
+                        return dx * dx + (s.y - selectedZone.y) ** 2 <= selectedZone.radius ** 2;
+                      }).length}
                     </div>
                     <div className="flex items-center gap-1.5">
                       <span className="text-slate-400">R</span>
@@ -742,6 +747,14 @@ export function App() {
           )}
           {activeNav === 'analytics' && <AnalyticsExperimentsPanel history={history} />}
           {activeNav === 'timeline' && <HistoricalTimelinePanel onRestored={refreshWorld} />}
+          {activeNav === 'guide' && (
+            <ArchitectureGuidePanel
+              summary={summary}
+              organisms={frame?.organisms || []}
+              history={history}
+              onNavigate={(t) => setActiveNav(t)}
+            />
+          )}
           {activeNav === 'settings' && (
             <SettingsPanel health={health} speed={speed} onChangeSpeed={handleSpeedChange} />
           )}
