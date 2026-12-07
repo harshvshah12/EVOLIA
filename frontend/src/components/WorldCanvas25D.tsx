@@ -6,7 +6,7 @@ import { BlendFunction } from 'postprocessing';
 import { extend } from '@react-three/fiber';
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { Film, Globe2, Sun, Video } from 'lucide-react';
+import { Film, Globe2, Sparkles, Sun, Video } from 'lucide-react';
 import {
   ClimateState,
   CommunityItem,
@@ -18,21 +18,7 @@ import {
   VfxEvent,
 } from '../types/evolia';
 
-// =========================================================================
-// PRELOAD ALL 13 BLENDER 5.3 RIGGED & PBR GLB ASSETS
-// =========================================================================
-
-for (let s = 0; s <= 4; s++) {
-  useGLTF.preload(`/models/evo_stage_${s}.glb`);
-}
-useGLTF.preload('/models/prop_tree.glb');
-useGLTF.preload('/models/prop_food_bush.glb');
-useGLTF.preload('/models/prop_rock.glb');
-useGLTF.preload('/models/prop_crystal.glb');
-useGLTF.preload('/models/prop_organic.glb');
-useGLTF.preload('/models/prop_shelter.glb');
-useGLTF.preload('/models/prop_temple.glb');
-useGLTF.preload('/models/prop_boat.glb');
+// Non-blocking lazy GLTF streaming inside <Suspense> so the 3D Planet Globe renders immediately on boot.
 
 // =========================================================================
 // SPHERICAL PLANET GEOMETRY CONSTANTS & TANGENT-FRAME TRANSFORMS
@@ -309,14 +295,7 @@ const CloudLayerMaterial = shaderMaterial(
       );
     }
     float fbm(vec3 p) {
-      float v = 0.0;
-      float a = 0.5;
-      for (int i = 0; i < 4; i++) {
-        v += a * vnoise(p);
-        p *= 2.04;
-        a *= 0.5;
-      }
-      return v;
+      return 0.65 * vnoise(p) + 0.35 * vnoise(p * 2.15);
     }
 
     void main() {
@@ -390,8 +369,8 @@ const BIOME_COLORS: Record<number, [number, number, number]> = {
   9: [0.84, 0.89, 0.94], // polar ice & glaciers
 };
 
-const LON_SEGS = 192;
-const LAT_SEGS = 96;
+const LON_SEGS = 128;
+const LAT_SEGS = 64;
 
 function buildPlanetSphereBufferGeometry(): THREE.BufferGeometry {
   const cols = LON_SEGS + 1;
@@ -676,14 +655,14 @@ const PlanetaryAtmosphere: React.FC<{ climate?: ClimateState; sunDir: THREE.Vect
 
       {/* Procedural swirling trade-wind clouds */}
       <mesh>
-        <sphereGeometry args={[PLANET_RADIUS + 2.45, 72, 48]} />
+        <sphereGeometry args={[PLANET_RADIUS + 2.45, 48, 32]} />
         {/* @ts-ignore custom R3F extended material */}
         <cloudLayerMaterial ref={cloudRef} transparent depthWrite={false} />
       </mesh>
 
       {/* Rayleigh atmospheric rim halo */}
       <mesh>
-        <sphereGeometry args={[PLANET_RADIUS + 4.1, 64, 48]} />
+        <sphereGeometry args={[PLANET_RADIUS + 4.1, 48, 32]} />
         {/* @ts-ignore custom R3F extended material */}
         <atmosphereHaloMaterial ref={atmoRef} transparent side={THREE.BackSide} blending={THREE.AdditiveBlending} depthWrite={false} />
       </mesh>
@@ -812,8 +791,6 @@ const InstancedPropKind: React.FC<{
             refs.current[idx] = el;
           }}
           args={[part.geometry, part.material, 320]}
-          castShadow
-          receiveShadow
         />
       ))}
     </group>
@@ -916,8 +893,6 @@ const CreatureAgent: React.FC<{
         } else {
           obj.material = getCachedSpeciesMaterial(stage, organism.color || '#06B6D4', obj.material);
         }
-        obj.castShadow = true;
-        obj.receiveShadow = true;
       }
     });
 
@@ -1123,15 +1098,68 @@ const CreatureAgent: React.FC<{
   );
 });
 
+const InstancedOrganismCrowd: React.FC<{
+  organisms: CompactOrganism[];
+  terrain: TerrainPayload;
+  onSelectOrganism: (id: string) => void;
+}> = React.memo(({ organisms, terrain, onSelectOrganism }) => {
+  const meshRef = useRef<THREE.InstancedMesh>(null!);
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const tmpPos = useMemo(() => new THREE.Vector3(), []);
+  const tmpQuat = useMemo(() => new THREE.Quaternion(), []);
+  const tmpColor = useMemo(() => new THREE.Color(), []);
+
+  useEffect(() => {
+    const im = meshRef.current;
+    if (!im) return;
+    const count = Math.min(organisms.length, 350);
+    im.count = count;
+    for (let i = 0; i < count; i++) {
+      const o = organisms[i];
+      gridToSphereVec(terrain, o.x, o.y, 0.32, true, tmpPos);
+      setSurfaceQuaternion(terrain, o.x, o.y, o.heading ?? 0, tmpQuat);
+      const sc = Math.max(0.45, Math.min(0.95, o.size * 0.55));
+      dummy.position.copy(tmpPos);
+      dummy.quaternion.copy(tmpQuat);
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      im.setMatrixAt(i, dummy.matrix);
+      tmpColor.set(o.color || '#06B6D4');
+      im.setColorAt(i, tmpColor);
+    }
+    im.instanceMatrix.needsUpdate = true;
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+  }, [organisms, terrain, dummy, tmpPos, tmpQuat, tmpColor]);
+
+  if (organisms.length === 0) return null;
+
+  return (
+    <instancedMesh
+      ref={meshRef}
+      args={[undefined, undefined, 350]}
+      onClick={(ev) => {
+        if (ev.delta > 5 || ev.instanceId === undefined) return;
+        ev.stopPropagation();
+        const target = organisms[ev.instanceId];
+        if (target) onSelectOrganism(target.id);
+      }}
+    >
+      <capsuleGeometry args={[0.14, 0.34, 4, 8]} />
+      <meshStandardMaterial roughness={0.55} metalness={0.05} />
+    </instancedMesh>
+  );
+});
+
 const OrganismsLayer: React.FC<{
   organisms: CompactOrganism[];
   terrain: TerrainPayload;
   selectedId: string | null;
+  selectedZone: { x: number; y: number; radius: number } | null;
   followMode: boolean;
   onSelectOrganism: (id: string) => void;
   onFocusPosition: (id: string, pos: THREE.Vector3) => void;
   livePosRegistry: React.MutableRefObject<Map<string, THREE.Vector3>>;
-}> = ({ organisms, terrain, selectedId, followMode, onSelectOrganism, onFocusPosition, livePosRegistry }) => {
+}> = ({ organisms, terrain, selectedId, selectedZone, followMode, onSelectOrganism, onFocusPosition, livePosRegistry }) => {
   const s0 = useGLTF('/models/evo_stage_0.glb');
   const s1 = useGLTF('/models/evo_stage_1.glb');
   const s2 = useGLTF('/models/evo_stage_2.glb');
@@ -1141,18 +1169,29 @@ const OrganismsLayer: React.FC<{
 
   const glbs = useMemo(() => ({ 0: s0, 1: s1, 2: s2, 3: s3, 4: s4 }), [s0, s1, s2, s3, s4]);
 
-  const displayedOrganisms = useMemo(() => {
-    const capped = organisms.slice(0, 95);
-    if (selectedId && !capped.some((o) => o.id === selectedId)) {
-      const sel = organisms.find((o) => o.id === selectedId);
-      if (sel) capped.push(sel);
-    }
-    return capped;
-  }, [organisms, selectedId]);
+  // 2-tier Distance LOD: up to 24 nearest/selected organisms get full Blender SkinnedMesh + 7 NLA clips;
+  // all remaining organisms render in 1 single GPU InstancedMesh draw call.
+  const { heroOrganisms, crowdOrganisms } = useMemo(() => {
+    const selOrg = selectedId ? organisms.find((o) => o.id === selectedId) : null;
+    const fx = selOrg ? selOrg.x : selectedZone ? selectedZone.x : terrain.width / 2;
+    const fy = selOrg ? selOrg.y : selectedZone ? selectedZone.y : terrain.height / 2;
+
+    const scored = organisms.map((o) => {
+      if (o.id === selectedId) return { o, d2: -1 };
+      let dx = Math.abs(o.x - fx);
+      if (dx > terrain.width * 0.5) dx = terrain.width - dx;
+      const dy = o.y - fy;
+      return { o, d2: dx * dx + dy * dy };
+    });
+    scored.sort((a, b) => a.d2 - b.d2);
+    const heroes = scored.slice(0, 24).map((x) => x.o);
+    const crowd = scored.slice(24).map((x) => x.o);
+    return { heroOrganisms: heroes, crowdOrganisms: crowd };
+  }, [organisms, selectedId, selectedZone, terrain.width, terrain.height]);
 
   return (
     <group>
-      {displayedOrganisms.map((o) => (
+      {heroOrganisms.map((o) => (
         <CreatureAgent
           key={o.id}
           organism={o}
@@ -1166,73 +1205,96 @@ const OrganismsLayer: React.FC<{
           livePosRegistry={livePosRegistry}
         />
       ))}
+      <InstancedOrganismCrowd organisms={crowdOrganisms} terrain={terrain} onSelectOrganism={onSelectOrganism} />
     </group>
   );
 };
 
 // =========================================================================
-// STRUCTURES, TEMPLES, VESSELS & NIGHT HEARTH POINT LIGHTS
+// GPU-INSTANCED STRUCTURES, TEMPLES & VESSELS (3 Draw Calls Total)
 // =========================================================================
 
-const StructureInstance3D: React.FC<{
-  s: StructureItem;
+const InstancedStructureKind: React.FC<{
+  gltf: any;
+  items: StructureItem[];
+  scaleVal: number;
+  radialOffset: number;
   terrain: TerrainPayload;
-  shelterScene: THREE.Group;
-  templeScene: THREE.Group;
-  boatScene: THREE.Group;
-  sunDir: THREE.Vector3;
-}> = React.memo(({ s, terrain, shelterScene, templeScene, boatScene, sunDir }) => {
-  const isTemple = s.components.includes('temple') || s.kind === 'temple';
-  const isVessel = s.components.includes('vessel') || s.kind === 'vessel';
+}> = React.memo(({ gltf, items, scaleVal, radialOffset, terrain }) => {
+  const meshParts = useMemo(() => {
+    const out: Array<{ geometry: THREE.BufferGeometry; material: THREE.Material }> = [];
+    gltf.scene.traverse((obj: any) => {
+      if (obj.isMesh) out.push({ geometry: obj.geometry, material: obj.material });
+    });
+    return out;
+  }, [gltf]);
 
-  const { pos, quat, isNightSide } = useMemo(() => {
-    const p = gridToSphereVec(terrain, s.x + 0.5, s.y + 0.5, isVessel ? 0.08 : -0.02, true);
-    const yaw = ((s.x * 41 + s.y * 19) % 628) / 100;
-    const q = setSurfaceQuaternion(terrain, s.x + 0.5, s.y + 0.5, yaw, new THREE.Quaternion());
-    const night = p.clone().normalize().dot(sunDir) < 0.08;
-    return { pos: p, quat: q, isNightSide: night };
-  }, [terrain, s.x, s.y, isVessel, sunDir]);
+  const refs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const tmpPos = useMemo(() => new THREE.Vector3(), []);
+  const tmpQuat = useMemo(() => new THREE.Quaternion(), []);
 
-  const cloned = useMemo(() => {
-    if (isTemple) return templeScene.clone();
-    if (isVessel) return boatScene.clone();
-    return shelterScene.clone();
-  }, [isTemple, isVessel, shelterScene, templeScene, boatScene]);
+  useEffect(() => {
+    const count = Math.min(items.length, 200);
+    for (let mIdx = 0; mIdx < meshParts.length; mIdx++) {
+      const im = refs.current[mIdx];
+      if (!im) continue;
+      im.count = count;
+      for (let i = 0; i < count; i++) {
+        const s = items[i];
+        gridToSphereVec(terrain, s.x + 0.5, s.y + 0.5, radialOffset, true, tmpPos);
+        const yaw = ((s.x * 41 + s.y * 19) % 628) / 100;
+        setSurfaceQuaternion(terrain, s.x + 0.5, s.y + 0.5, yaw, tmpQuat);
+        dummy.position.copy(tmpPos);
+        dummy.quaternion.copy(tmpQuat);
+        dummy.scale.set(scaleVal, scaleVal, scaleVal);
+        dummy.updateMatrix();
+        im.setMatrixAt(i, dummy.matrix);
+      }
+      im.instanceMatrix.needsUpdate = true;
+    }
+  }, [items, terrain, meshParts, scaleVal, radialOffset, dummy, tmpPos, tmpQuat]);
 
-  const hasRoof = s.components.includes('roof') || s.components.includes('wall') || s.components.includes('support');
-  const scale = isTemple ? 0.92 : isVessel ? 0.72 : hasRoof ? 0.76 : 0.55;
+  if (items.length === 0) return null;
 
   return (
-    <group position={pos} quaternion={quat} scale={[scale, scale, scale]}>
-      <primitive object={cloned} />
-      {isNightSide && (isTemple || hasRoof) && (
-        <mesh position={[0, isTemple ? 0.95 : 0.35, 0]}>
-          <sphereGeometry args={[isTemple ? 0.22 : 0.14, 8, 8]} />
-          <meshBasicMaterial color={isTemple ? '#FDE047' : '#FB923C'} transparent opacity={0.85} />
-        </mesh>
-      )}
+    <group>
+      {meshParts.map((part, idx) => (
+        <instancedMesh
+          key={idx}
+          ref={(el) => {
+            refs.current[idx] = el;
+          }}
+          args={[part.geometry, part.material, 200]}
+        />
+      ))}
     </group>
   );
 });
 
-const StructuresLayer: React.FC<{ structures: StructureItem[]; terrain: TerrainPayload; sunDir: THREE.Vector3 }> = React.memo(
-  ({ structures, terrain, sunDir }) => {
+const StructuresLayer: React.FC<{ structures: StructureItem[]; terrain: TerrainPayload }> = React.memo(
+  ({ structures, terrain }) => {
     const shelterGltf = useGLTF('/models/prop_shelter.glb');
     const templeGltf = useGLTF('/models/prop_temple.glb');
     const boatGltf = useGLTF('/models/prop_boat.glb');
+
+    const { shelters, temples, vessels } = useMemo(() => {
+      const sh: StructureItem[] = [];
+      const tp: StructureItem[] = [];
+      const vs: StructureItem[] = [];
+      for (const s of structures) {
+        if (s.components.includes('temple') || s.kind === 'temple') tp.push(s);
+        else if (s.components.includes('vessel') || s.kind === 'vessel') vs.push(s);
+        else sh.push(s);
+      }
+      return { shelters: sh, temples: tp, vessels: vs };
+    }, [structures]);
+
     return (
       <group>
-        {structures.slice(0, 160).map((s) => (
-          <StructureInstance3D
-            key={s.structure_id}
-            s={s}
-            terrain={terrain}
-            shelterScene={shelterGltf.scene}
-            templeScene={templeGltf.scene}
-            boatScene={boatGltf.scene}
-            sunDir={sunDir}
-          />
-        ))}
+        <InstancedStructureKind gltf={shelterGltf} items={shelters} scaleVal={0.74} radialOffset={-0.02} terrain={terrain} />
+        <InstancedStructureKind gltf={templeGltf} items={temples} scaleVal={0.92} radialOffset={-0.02} terrain={terrain} />
+        <InstancedStructureKind gltf={boatGltf} items={vessels} scaleVal={0.72} radialOffset={0.08} terrain={terrain} />
       </group>
     );
   }
@@ -1606,6 +1668,7 @@ export const WorldCanvas25D: React.FC<WorldCanvas25DProps> = ({
   const [sunAngle, setSunAngle] = useState(1.45);
   const [autoSun, setAutoSun] = useState(true);
   const [followOrgId, setFollowOrgId] = useState<string | null>(null);
+  const [cinemaFx, setCinemaFx] = useState(false);
 
   const activeFocus = clickFocus && (!focusTriggerPos || clickFocus.seq > focusTriggerPos.seq) ? clickFocus : focusTriggerPos || null;
 
@@ -1644,9 +1707,8 @@ export const WorldCanvas25D: React.FC<WorldCanvas25DProps> = ({
   return (
     <div className="relative h-full w-full touch-none overscroll-none select-none">
       <Canvas
-        shadows
         camera={{ position: [0, 18, 52], fov: followCam ? 38 : 42, near: 0.25, far: 300 }}
-        dpr={[1, 1.75]}
+        dpr={[1, 1.35]}
         gl={{
           antialias: true,
           powerPreference: 'high-performance',
@@ -1662,7 +1724,6 @@ export const WorldCanvas25D: React.FC<WorldCanvas25DProps> = ({
           position={[sunDir.x * 70, sunDir.y * 70, sunDir.z * 70]}
           intensity={2.05}
           color={climate?.season_name === 'Autumn' ? '#FEF3C7' : '#FFFBF5'}
-          castShadow
         />
         <directionalLight position={[-sunDir.x * 50, -15, -sunDir.z * 50]} intensity={0.34} color="#38BDF8" />
 
@@ -1673,11 +1734,12 @@ export const WorldCanvas25D: React.FC<WorldCanvas25DProps> = ({
 
         <Suspense fallback={null}>
           <ResourceItemsLayer items={resourceItems} terrain={terrain} />
-          <StructuresLayer structures={structures} terrain={terrain} sunDir={sunDir} />
+          <StructuresLayer structures={structures} terrain={terrain} />
           <OrganismsLayer
             organisms={organisms}
             terrain={terrain}
             selectedId={selectedOrganismId}
+            selectedZone={selectedZone}
             followMode={followCam}
             onSelectOrganism={onSelectOrganism}
             onFocusPosition={(id, _v) => {
@@ -1727,11 +1789,13 @@ export const WorldCanvas25D: React.FC<WorldCanvas25DProps> = ({
           shakeRef={shakeRef}
         />
 
-        <EffectComposer multisampling={0}>
-          <Bloom mipmapBlur luminanceThreshold={0.86} luminanceSmoothing={0.28} intensity={0.44} />
-          <Noise blendFunction={BlendFunction.SOFT_LIGHT} opacity={0.032} />
-          <Vignette eskil={false} offset={0.22} darkness={0.38} />
-        </EffectComposer>
+        {cinemaFx && (
+          <EffectComposer multisampling={0}>
+            <Bloom mipmapBlur luminanceThreshold={0.86} luminanceSmoothing={0.28} intensity={0.44} />
+            <Noise blendFunction={BlendFunction.SOFT_LIGHT} opacity={0.032} />
+            <Vignette eskil={false} offset={0.22} darkness={0.38} />
+          </EffectComposer>
+        )}
       </Canvas>
 
       {/* Recorded Wildlife Documentary Viewfinder Overlay */}
@@ -1819,6 +1883,17 @@ export const WorldCanvas25D: React.FC<WorldCanvas25DProps> = ({
           title="Toggle Documentary Viewfinder Overlay"
         >
           <Film className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          onClick={() => setCinemaFx((c) => !c)}
+          className={`px-2 py-1 rounded flex items-center gap-1 border-l border-[#2A303D] transition-colors ${
+            cinemaFx ? 'bg-amber-500/20 text-amber-300' : 'text-slate-400 hover:bg-[#1E2430]'
+          }`}
+          title="Toggle Cinema Post-Processing (Bloom + Film Grain + Vignette)"
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          Cinema FX
         </button>
       </div>
     </div>
