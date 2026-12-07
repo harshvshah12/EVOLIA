@@ -546,3 +546,30 @@ def test_22_statistical_experiments_governance_checkpoints_and_non_conscious_fra
             assert g_res["invariants"]["all_passed"] is True
         finally:
             db.close()
+
+
+
+def test_23_ecological_colonization_preserves_invariants():
+    """Verify open-universe ecological colonization seeds living founders cleanly while preserving all physical invariants."""
+    from evolia.intelligence.governance import verify_simulation_invariants
+
+    w = _make_world(seed=88, pop=12)
+    w.step(5)
+    for org in w.organisms.values():
+        if org.alive:
+            org.energy = 0.0
+            org.health = 0.0
+    w.step(1)
+    assert len(w.living_organisms()) == 0
+    inv_dead = verify_simulation_invariants(w)
+    assert inv_dead["all_passed"] is True
+
+    seeded = w.seed_ecological_founders(count=24)
+    assert seeded == 24
+    assert len(w.living_organisms()) == 24
+    assert any(ev["event_type"] == "ecological_colonization" for ev in w.events_log)
+
+    w.step(10)
+    inv_post = verify_simulation_invariants(w)
+    assert inv_post["all_passed"] is True
+    assert len(w.living_organisms()) > 0

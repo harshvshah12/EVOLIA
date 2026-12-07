@@ -21,6 +21,7 @@ class SimulationManager:
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._listeners: List[Any] = []
+        self._zero_pop_streak: int = 0
 
         self._restore_or_bootstrap()
 
@@ -194,6 +195,17 @@ class SimulationManager:
                 t0 = time.perf_counter()
                 try:
                     world.step(1)
+                    if len(world.living_organisms()) == 0:
+                        self._zero_pop_streak += 1
+                        if self._zero_pop_streak >= 15 and float(world.env.resources["food"].sum()) > 20.0:
+                            world.seed_ecological_founders(count=36)
+                            self._zero_pop_streak = 0
+                            try:
+                                self.persist_world(world)
+                            except Exception:
+                                pass
+                    else:
+                        self._zero_pop_streak = 0
                     if world.tick % world.config.snapshot_interval == 0:
                         try:
                             self.persist_world(world)

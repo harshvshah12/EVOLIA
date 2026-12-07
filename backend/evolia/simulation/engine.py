@@ -195,32 +195,65 @@ class SimulationWorld:
             self.pending_db_events.pop(0)
 
     def _spawn_initial_population(self) -> None:
+        n_founders = min(5, max(2, self.config.initial_population // 15))
+        self._seed_founder_cohort(
+            count=self.config.initial_population,
+            n_lineages=n_founders,
+            tick=0,
+            event_tag="genesis",
+            event_summary=f"Universe '{self.config.name}' seeded ({self.config.seed}) with {self.config.initial_population} organisms across {n_founders} lineages.",
+        )
+
+    def seed_ecological_founders(self, count: int = 36) -> int:
+        """Seed auditable migrating founder lineages if an open universe falls uninhabited."""
+        n_lineages = min(4, max(2, count // 12))
+        seeded = self._seed_founder_cohort(
+            count=count,
+            n_lineages=n_lineages,
+            tick=self.tick,
+            event_tag="ecological_colonization",
+            event_summary=(
+                f"Ecological colonization seeded {count} wild founder colonists across {n_lineages} lineages "
+                f"into uninhabited biome at tick {self.tick}."
+            ),
+        )
+        return len(seeded)
+
+    def _seed_founder_cohort(
+        self,
+        count: int,
+        n_lineages: int,
+        tick: int,
+        event_tag: str,
+        event_summary: str,
+    ) -> List[Organism]:
         # Pick habitable starting tiles (not deep water)
         land_coords = np.argwhere(self.terrain.biome != BIOME_IDS["water"])
         if len(land_coords) == 0:
             land_coords = np.argwhere(self.terrain.elevation >= 0.0)
 
-        # Create 3-5 founder lineages so evolutionary tree starts with real diversity
-        n_founders = min(5, max(2, self.config.initial_population // 15))
+        base_counter = self._org_counter
         founder_species: List[Tuple[str, Genome, EvoliaBrain, np.ndarray]] = []
-        for idx in range(n_founders):
+        for idx in range(n_lineages):
             g = Genome.random(self.rng, generation=0)
-            oid_preview = f"org-{idx + 1:05d}"
-            sp = self.taxonomy.register_founder_species(g, oid_preview, tick=0, rng=self.rng)
+            oid_preview = f"org-{base_counter + idx + 1:05d}"
+            sp = self.taxonomy.register_founder_species(g, oid_preview, tick=tick, rng=self.rng)
             b = EvoliaBrain(
                 hidden_size=int(round(g.genes["hidden_neurons"])),
                 learning_rate=g.genes["learning_rate"],
-                seed=self.config.seed + idx + 1,
+                seed=self.config.seed + base_counter + idx + 1,
                 policy_mode=getattr(self.config, "policy_mode", "ppo_sparse"),
             )
             lex = CommunicationSystem.create_lexicon(self.rng)
             founder_species.append((sp.species_id, g, b, lex))
 
-        for i in range(self.config.initial_population):
-            sp_id, base_g, base_b, base_lex = founder_species[i % n_founders]
+        spawned: List[Organism] = []
+        birth_label = "Genesis" if tick == 0 else "Colonist"
+        for i in range(count):
+            sp_id, base_g, base_b, base_lex = founder_species[i % n_lineages]
             oid = self._next_org_id()
             # Slight variation around founder lineage
-            g = base_g.reproduce(self.rng, mutation_scale=0.35) if i >= n_founders else base_g
+            g = base_g.reproduce(self.rng, mutation_scale=0.35) if i >= n_lineages else base_g
             g.generation = 0
             b = (
                 base_b.clone_and_mutate(
@@ -229,7 +262,7 @@ class SimulationWorld:
                     mutation_rate=0.04,
                     rng=self.rng,
                 )
-                if i >= n_founders
+                if i >= n_lineages
                 else base_b
             )
             lex = CommunicationSystem.inherit_lexicon(base_lex, self.rng, mutation_rate=0.04)
@@ -242,7 +275,7 @@ class SimulationWorld:
                 parent_a_id=None,
                 parent_b_id=None,
                 generation=0,
-                birth_tick=0,
+                birth_tick=tick,
                 x=float(np.clip(x, 0.5, self.terrain.width - 1.5)),
                 y=float(np.clip(y, 0.5, self.terrain.height - 1.5)),
                 genome=g,
@@ -254,11 +287,13 @@ class SimulationWorld:
                 health=100.0,
             )
             org.compute_metrics()
-            org.add_lifetime_event(0, "birth", f"Genesis organism spawned in {ID_TO_BIOME[int(self.terrain.biome[int(org.y), int(org.x)])]}")
+            org.add_lifetime_event(tick, "birth", f"{birth_label} organism spawned in {ID_TO_BIOME[int(self.terrain.biome[int(org.y), int(org.x)])]}")
             self.organisms[oid] = org
             self.total_births += 1
+            spawned.append(org)
 
-        self._log_event("genesis", f"Universe '{self.config.name}' seeded ({self.config.seed}) with {self.config.initial_population} organisms across {n_founders} lineages.")
+        self._log_event(event_tag, event_summary, payload={"count": count, "lineages": n_lineages})
+        return spawned
 
     def living_organisms(self) -> List[Organism]:
         return [o for o in self.organisms.values() if o.alive]
