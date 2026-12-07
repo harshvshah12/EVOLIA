@@ -1118,13 +1118,13 @@ const InstancedOrganismCrowd: React.FC<{
       const o = organisms[i];
       gridToSphereVec(terrain, o.x, o.y, 0.32, true, tmpPos);
       setSurfaceQuaternion(terrain, o.x, o.y, o.heading ?? 0, tmpQuat);
-      const sc = Math.max(0.45, Math.min(0.95, o.size * 0.55));
+      const sc = Math.max(0.32, Math.min(0.62, o.size * 0.38));
       dummy.position.copy(tmpPos);
       dummy.quaternion.copy(tmpQuat);
       dummy.scale.set(sc, sc, sc);
       dummy.updateMatrix();
       im.setMatrixAt(i, dummy.matrix);
-      tmpColor.set(o.color || '#06B6D4');
+      tmpColor.set(o.color || '#C8A98E').lerp(new THREE.Color('#B59272'), 0.65);
       im.setColorAt(i, tmpColor);
     }
     im.instanceMatrix.needsUpdate = true;
@@ -1144,8 +1144,8 @@ const InstancedOrganismCrowd: React.FC<{
         if (target) onSelectOrganism(target.id);
       }}
     >
-      <capsuleGeometry args={[0.14, 0.34, 4, 8]} />
-      <meshStandardMaterial roughness={0.55} metalness={0.05} />
+      <capsuleGeometry args={[0.10, 0.28, 4, 6]} />
+      <meshStandardMaterial roughness={0.68} metalness={0.04} />
     </instancedMesh>
   );
 });
@@ -1184,8 +1184,8 @@ const OrganismsLayer: React.FC<{
       return { o, d2: dx * dx + dy * dy };
     });
     scored.sort((a, b) => a.d2 - b.d2);
-    const heroes = scored.slice(0, 24).map((x) => x.o);
-    const crowd = scored.slice(24).map((x) => x.o);
+    const heroes = scored.slice(0, 36).map((x) => x.o);
+    const crowd = scored.slice(36).map((x) => x.o);
     return { heroOrganisms: heroes, crowdOrganisms: crowd };
   }, [organisms, selectedId, selectedZone, terrain.width, terrain.height]);
 
@@ -1812,8 +1812,8 @@ export const WorldCanvas25D: React.FC<WorldCanvas25DProps> = ({
         </div>
       )}
 
-      {/* Interactive Camera & Solar Orbit Controls Bar (Top-Center Right) */}
-      <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center gap-1.5 bg-[#0F131A]/90 border border-[#2A303D] rounded-lg px-2.5 py-1.5 text-[11px] shadow-lg">
+      {/* Interactive Camera & Solar Orbit Controls Bar (Single-Row Compact) */}
+      <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 bg-[#0F131A]/90 border border-[#2A303D] rounded-lg px-2 py-1 text-[10px] whitespace-nowrap shadow-lg">
         <button
           onClick={() => {
             setFollowCam(false);
