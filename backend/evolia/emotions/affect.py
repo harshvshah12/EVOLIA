@@ -7,6 +7,8 @@ from typing import Deque, Dict, List
 
 import numpy as np
 
+NON_CONSCIOUS_CONTROL_LABEL = "non_conscious_homeostatic_control_state"
+
 EMOTION_KEYS = (
     "fear",
     "curiosity",
@@ -45,6 +47,7 @@ class AffectiveState:
         curiosity_gene: float,
         attachment_gene: float,
         discovered_novelty: bool = False,
+        curiosity_surprise: float = 0.0,
     ) -> None:
         # Homeostatic decay toward baseline + event impulses
         self.fear = float(
@@ -77,7 +80,7 @@ class AffectiveState:
         )
         self.curiosity = float(
             np.clip(
-                self.curiosity * 0.88 + 0.14 * curiosity_gene + (0.25 if discovered_novelty else 0.0) - 0.18 * self.fear,
+                self.curiosity * 0.88 + 0.14 * curiosity_gene + (0.25 if discovered_novelty else 0.0) + 0.35 * min(0.4, curiosity_surprise) - 0.18 * self.fear,
                 0.0,
                 1.0,
             )
@@ -132,5 +135,9 @@ class AffectiveState:
         vals = {k: getattr(self, k) for k in EMOTION_KEYS}
         return max(vals, key=vals.get)
 
-    def to_dict(self) -> Dict[str, float]:
-        return {k: round(float(getattr(self, k)), 3) for k in EMOTION_KEYS}
+    def to_dict(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {k: round(float(getattr(self, k)), 3) for k in EMOTION_KEYS}
+        return out
+
+    def metadata_disclaimer(self) -> str:
+        return NON_CONSCIOUS_CONTROL_LABEL

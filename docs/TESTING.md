@@ -9,18 +9,18 @@ python -m pytest tests/test_simulation.py -v
 
 ## Verified Scientific & System Properties
 
-1. Starvation prevents indefinite survival when food and energy are depleted.
-2. Reproduction generates valid offspring linked to living parents and registered species.
-3. Mutations remain strictly within `GENE_SPECS` bounds.
-4. Zero-mutation inheritance copies genomes identically.
-5. Deceased organisms cannot take actions or move.
-6. Single-cycle resource locks prevent consuming the same tile resource twice in one tick.
-7. Enabled RL learning updates PyTorch policy parameters.
-8. Disabled learning freezes neural network weights.
-9. Structural construction enforces terrain, support, and material inventory constraints.
-10. Relationship edges maintain symmetric consistency across lookups.
-11. Communication emits valid symbols and records knowledge transfer metrics.
-12. Identical random seeds and configs reproduce identical simulation metrics.
-13. Snapshot serialization and database persistence restore exact tick and population state.
-14. Read-only AI tools and analytics match live simulation records.
-15. FastAPI observer endpoints operate and God Mode returns HTTP 403 when disabled.
+1. **Starvation Physics**: Organisms cannot survive indefinitely when energy and food remain zero.
+2. **Reproduction & Ancestry**: Reproduction obeys energy/age thresholds and registers valid parent links & species.
+3. **Mutation Constraints**: Offspring genes always stay bounded within `GENE_SPECS`.
+4. **Genetic Consistency**: Zero mutation scale produces exact gene inheritance across reproduction.
+5. **Deceased Immutability**: Dead organisms never move, act, or update learning buffers.
+6. **Atomic Resource Consumption**: Per-tile cycle locks forbid double-consuming tile resources in one tick.
+7. **Clipped PPO Updates vs Disabled Learning**: Online learning modifies PPO parameters (`learning_updates > 0`) while disabled learning freezes weights bit-for-bit.
+8. **Physical Construction Validation**: Invalid terrain/support/material builds fail deterministically and record audited `rejection_reasons`.
+9. **Social Relationship & Lexicon Telemetry**: Undirected relationship symmetry and communication signals match metrics.
+10. **Seeded Determinism & Snapshot Replay**: Identical random seeds produce identical trajectories, and compressed snapshots restore exact state.
+11. **God Mode Gate & Multi-Clause Interventions**: Observer Mode enforces HTTP 403 until unlocked; zone-targeted Boons, Banes, Wrath, Temple worship, and compound commands apply cleanly.
+12. **Differentiable Memory Impact**: Content-addressable key-value memory directly alters future action probabilities.
+13. **12-Axis Benchmarks & Decomposition**: Independent raw benchmarks, uncertainties, and inheritance vs learning vs reward vs reproduction checks.
+14. **Multi-Architecture & Calibration Validation**: `ppo_sparse`, `gru_ppo`, `mappo`, and `neat_pure` pass conservation invariants, Species Hub calibration (`ECE`), and MAP-Elites QD tracking.
+15. **Social Learning Ablation, Statistical CIs, Checkpointing & 15 AI Tools**: Verified CI/Cohen's *d*/*p*-value computation, weight checkpoint rollback, and non-conscious framing.

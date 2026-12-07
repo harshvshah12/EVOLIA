@@ -1,4 +1,4 @@
-const API_BASE = '';
+const API_BASE = ((import.meta as any).env?.VITE_BACKEND_URL || '').replace(/\/$/, '');
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -72,6 +72,13 @@ export const evoliaApi = {
   getOrganism: (id: string) => request<any>(`/api/organisms/${id}`),
 
   getEvolution: () => request<{ species: any[]; lineage_edges: any[]; metrics_history: any[]; latest: any }>('/api/evolution'),
+  getIntelligenceOverview: () => request<any>('/api/intelligence/overview'),
+  createModelCheckpoint: (label = 'manual') =>
+    request<{ status: string; checkpoint: any; checkpoints: any[] }>(`/api/intelligence/checkpoint?label=${encodeURIComponent(label)}`, {
+      method: 'POST',
+    }),
+  rollbackModelCheckpoint: (checkpointId: string) =>
+    request<{ status: string; rollback: any }>(`/api/intelligence/rollback/${checkpointId}`, { method: 'POST' }),
   getSocial: () => request<{ avg_emotions: Record<string, number>; relationships_summary: any; relationship_edges: any[]; communication: any }>('/api/social'),
   getInnovation: () => request<{ inventions: any[]; structures: any[]; civilization: any }>('/api/innovation'),
   getEvents: (eventType?: string) => {
@@ -124,8 +131,10 @@ export const evoliaApi = {
 };
 
 export function connectWorldSocket(onMessage: (msg: any) => void, onStatus: (connected: boolean) => void): () => void {
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const wsUrl = `${proto}//${window.location.host}/ws/world`;
+  const wsBase = API_BASE
+    ? API_BASE.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:')
+    : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`;
+  const wsUrl = `${wsBase}/ws/world`;
   let ws: WebSocket | null = null;
   let closed = false;
   let retryTimer: number | undefined;

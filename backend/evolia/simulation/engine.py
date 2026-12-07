@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import gzip
+import hashlib
 import json
 import math
 import pickle
@@ -16,11 +17,18 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import torch
 
+try:
+    torch.set_num_threads(1)
+except Exception:
+    pass
+
 from ..civilization.engine import CivilizationEngine
 from ..emotions.affect import AffectiveState
 from ..genetics.genome import Genome, TaxonomyTracker
 from ..innovation.construction import PROBLEMS, ConstructionEngine
+from ..intelligence.benchmarks import summarize_population_benchmarks
 from ..intelligence.brain import ACTIONS, OBS_DIM, EvoliaBrain
+from ..intelligence.governance import MAPElitesArchive, ModelGovernanceRegistry, SpeciesCognitiveHub
 from ..intelligence.memory import OrganismMemory
 from ..social.interactions import CommunicationSystem, RelationshipManager
 from ..world.environment import EnvironmentState
@@ -48,6 +56,7 @@ class SimulationConfig:
     ticks_per_second: float = 10.0
     adaptive_speed: bool = True
     snapshot_interval: int = 50
+    policy_mode: str = "ppo_sparse"  # ppo_sparse | gru_ppo | mappo | neat_pure
 
 
 class SpatialGrid:
@@ -128,11 +137,41 @@ class SimulationWorld:
         self._event_counter = 0
         self.total_births = 0
         self.total_deaths = 0
+        self.initial_pop_created = self.config.initial_population
         self.last_tick_ms = 0.0
+        self.species_hubs: Dict[str, SpeciesCognitiveHub] = {}
+        self.map_elites = MAPElitesArchive()
+        self.governance = ModelGovernanceRegistry()
         self._lock = threading.RLock()
 
         self._spawn_initial_population()
+        self.map_elites.update(self.living_organisms(), self.tick)
         self._record_metrics_point()
+
+    def get_species_hub(self, species_id: str) -> SpeciesCognitiveHub:
+        if not hasattr(self, "species_hubs"):
+            self.species_hubs = {}
+        hub = self.species_hubs.get(species_id)
+        if hub is None:
+            det_offset = int(hashlib.md5(species_id.encode("utf-8")).hexdigest()[:6], 16) % 100000
+            hub = SpeciesCognitiveHub(species_id=species_id, seed=self.config.seed + det_offset)
+            self.species_hubs[species_id] = hub
+        return hub
+
+    def _extract_local_patch(self, tx: int, ty: int) -> np.ndarray:
+        """Build 4x5x5 normalized spatial patch around (tx, ty): food, water, hazard, structure."""
+        patch = np.zeros((4, 5, 5), dtype=np.float32)
+        h, w = self.terrain.height, self.terrain.width
+        for dy in range(-2, 3):
+            yy = int(np.clip(ty + dy, 0, h - 1))
+            for dx in range(-2, 3):
+                xx = int(np.clip(tx + dx, 0, w - 1))
+                patch[0, dy + 2, dx + 2] = min(1.0, float(self.env.resources["food"][yy, xx]) / 6.0)
+                patch[1, dy + 2, dx + 2] = min(1.0, float(self.env.resources["water"][yy, xx]) / 8.0)
+                hz, _ = self.env.hazard_at(xx, yy)
+                patch[2, dy + 2, dx + 2] = min(1.0, float(hz))
+                patch[3, dy + 2, dx + 2] = 1.0 if (xx, yy) in self.construction.tile_index else 0.0
+        return patch
 
     def _next_org_id(self) -> str:
         self._org_counter += 1
@@ -172,6 +211,7 @@ class SimulationWorld:
                 hidden_size=int(round(g.genes["hidden_neurons"])),
                 learning_rate=g.genes["learning_rate"],
                 seed=self.config.seed + idx + 1,
+                policy_mode=getattr(self.config, "policy_mode", "ppo_sparse"),
             )
             lex = CommunicationSystem.create_lexicon(self.rng)
             founder_species.append((sp.species_id, g, b, lex))
@@ -382,8 +422,80 @@ class SimulationWorld:
             neighbors = self.spatial.query_radius(org.x, org.y, org.genome.genes["sensory_range"], exclude_id=org.organism_id)
             obs, best_food_pos, nearest_peer, hazard_dmg, total_shelter = self._build_observation(org, neighbors)
 
-            # Action selection via PyTorch EvoliaBrain + affective modulation (or divine forced_action override)
+            tx = int(np.clip(org.x, 0, self.terrain.width - 1))
+            ty = int(np.clip(org.y, 0, self.terrain.height - 1))
+            biome_name = ID_TO_BIOME[int(self.terrain.biome[ty, tx])]
+            if not hasattr(org, "visited_biomes") or org.visited_biomes is None:
+                org.visited_biomes = set()
+            org.visited_biomes.add(biome_name)
+            pre_energy = org.energy
+            pre_health = org.health
+            org.last_hazard_pressure = hazard_dmg
+
+            hub = self.get_species_hub(org.species_id)
+            sample_mod = (self.tick + org.age) % 2 == 0 or hazard_dmg > 0.1
+            rnd_nov = getattr(org, "rnd_novelty_last", 0.0)
+            if sample_mod:
+                patch_np = self._extract_local_patch(tx, ty)
+                hub.perception.record_sample(patch_np, obs)
+                rnd_nov, _ = hub.perception.rnd_novelty(obs)
+                org.rnd_novelty_last = rnd_nov
+
+            # Action selection via Clipped PPO / GRU-PPO / MAPPO + affective + differentiable memory + GAT + MPC
             action_bias = org.emotions.action_bias_vector()
+            diff_bank = org.memory.ensure_diff_bank()
+            action_bias = action_bias + diff_bank.query_action_bias(obs)
+
+            social_ctx = np.zeros(8, dtype=np.float32)
+            if neighbors:
+                self_feat = np.array(
+                    [
+                        org.energy / org.max_energy,
+                        org.health / org.max_health,
+                        0.5,
+                        0.5,
+                        min(1.0, org.skills.get("communication", 0.1)),
+                        1.0,
+                    ],
+                    dtype=np.float32,
+                )
+                nbr_feats = []
+                for nb in neighbors[:6]:
+                    edge = self.relationships.get_edge(org.organism_id, nb.organism_id)
+                    nbr_feats.append(
+                        np.array(
+                            [
+                                nb.energy / nb.max_energy,
+                                nb.health / nb.max_health,
+                                edge.trust if edge else 0.0,
+                                min(1.0, edge.familiarity if edge else 0.0),
+                                min(1.0, (edge.cooperation if edge else 0.0) * 0.2),
+                                1.0 if nb.species_id == org.species_id else 0.0,
+                            ],
+                            dtype=np.float32,
+                        )
+                    )
+                social_ctx, gat_bias, _ = hub.social_gat.compute_social_context(self_feat, nbr_feats)
+                action_bias = action_bias + gat_bias
+
+            if self.config.learning_enabled and ((self.tick + org.age) % 3 == 0 or hazard_dmg > 0.08 or org.energy < 35.0):
+                mpc_bias, _, _ = hub.world_model.mpc_action_biases(obs)
+                action_bias = action_bias + mpc_bias * 0.65
+                org.mpc_steps = getattr(org, "mpc_steps", 0) + 1
+
+            team_extra = np.array(
+                [
+                    min(1.0, len(living) / max(1, self.config.max_population)),
+                    hazard_dmg,
+                    min(1.0, float(obs[5])),
+                    min(1.0, len(self.civilization.communities) / 8.0),
+                ],
+                dtype=np.float32,
+            )
+            central_val: Optional[float] = None
+            if getattr(org.brain, "policy_mode", "ppo_sparse") == "mappo":
+                central_val = hub.social_gat.central_value(obs, social_ctx, team_extra)
+
             # Natural ecological drive: creatures holding surplus materials construct/invent; curious ones may build shrines
             if (org.inventory["wood"] + org.inventory["stone"]) >= 1.2 and org.energy > 38.0:
                 action_bias[12] += 0.65 + 0.35 * org.genome.genes["building_efficiency"]
@@ -396,13 +508,14 @@ class SimulationWorld:
             if near_temple:
                 action_bias[16] += 1.45  # worship at shrine
             explore_eps = org.emotions.exploration_modifier() * (0.5 + 0.5 * org.genome.genes["exploration_tendency"])
+            val_est = 0.0
             if getattr(org, "forced_action", None) in ACTIONS:
                 from ..intelligence.brain import ACTION_TO_IDX
                 act_idx = ACTION_TO_IDX[org.forced_action]
                 log_prob = -0.1
                 org.forced_action = None
             else:
-                act_idx, log_prob, _val = org.brain.select_action(
+                act_idx, log_prob, val_est = org.brain.select_action(
                     obs,
                     action_biases=action_bias,
                     exploration_rate=explore_eps if self.config.learning_enabled else 0.04,
@@ -412,10 +525,6 @@ class SimulationWorld:
             action_name = ACTIONS[act_idx]
             org.last_action = action_name
             org.action_counts[action_name] = org.action_counts.get(action_name, 0) + 1
-
-            tx = int(np.clip(org.x, 0, self.terrain.width - 1))
-            ty = int(np.clip(org.y, 0, self.terrain.height - 1))
-            biome_name = ID_TO_BIOME[int(self.terrain.biome[ty, tx])]
             reward = 0.0
             discovered_novelty = False
 
@@ -941,7 +1050,21 @@ class SimulationWorld:
                 org.health -= 4.5
                 reward -= 0.3
 
-            # Update affective state
+            # World-Model prediction evaluation, calibration, ICM curiosity, and differentiable memory write
+            icm_surp = 0.0
+            if sample_mod or abs(reward) > 0.2:
+                delta_e_norm = (org.energy - pre_energy) / 25.0
+                delta_h_norm = (org.health - pre_health) / 25.0
+                wm_err, _, icm_surp = hub.world_model.evaluate_transition_and_record(
+                    obs, act_idx, delta_e_norm, delta_h_norm, hazard_dmg, reward
+                )
+                org.mean_world_model_error = round(0.85 * getattr(org, "mean_world_model_error", 0.35) + 0.15 * wm_err, 4)
+            if central_val is not None:
+                hub.social_gat.record_mappo_step(obs, social_ctx, team_extra, reward)
+            if abs(reward) > 0.04:
+                diff_bank.write(obs, act_idx, reward, self.tick)
+
+            # Update affective state (strictly non-conscious control vector)
             nearby_threats = sum(
                 1 for nb in neighbors if self.relationships.trust_between(org.organism_id, nb.organism_id) < -0.2
             )
@@ -957,9 +1080,10 @@ class SimulationWorld:
                 curiosity_gene=org.genome.genes["curiosity_drive"],
                 attachment_gene=org.genome.genes["attachment_tendency"],
                 discovered_novelty=discovered_novelty,
+                curiosity_surprise=min(0.4, rnd_nov + icm_surp),
             )
 
-            # Record memory, live inner thought & RL update
+            # Record memory, live inner thought & PPO/MAPPO update
             org.update_thought(action_name, biome_name, hazard_dmg, near_temple)
             org.memory.record_working(self.tick, action_name, biome_name, reward)
             importance = abs(reward) + org.emotions.memory_importance_boost()
@@ -975,8 +1099,10 @@ class SimulationWorld:
                     summary=f"{action_name} in {biome_name} (reward={reward:+.2f})",
                 )
 
-            org.brain.record_outcome(obs, act_idx, log_prob, reward)
-            if self.config.learning_enabled and len(org.brain.experience_buffer) >= 8:
+            org.brain.record_outcome(
+                obs, act_idx, log_prob, reward, value_est=val_est, central_value_est=central_val
+            )
+            if self.config.learning_enabled and getattr(org.brain, "policy_mode", "ppo_sparse") != "neat_pure" and len(org.brain.experience_buffer) >= 12:
                 org.brain.learn_step(learning_enabled=True)
 
             # Check death
@@ -1029,11 +1155,18 @@ class SimulationWorld:
                     subject_id=sid,
                 )
 
-        # Periodic emergent civilization clustering (every 5 ticks)
+        # Periodic emergent civilization clustering, shared species neural hub training & MAP-Elites QD (every 5 ticks)
         if self.tick % 5 == 0:
             self.civilization.detect_and_update(
                 self.tick, self.living_organisms(), self.relationships, self.construction.structures
             )
+            if self.config.learning_enabled and getattr(self.config, "policy_mode", "ppo_sparse") != "neat_pure":
+                for sid in sp_counts.keys():
+                    if sp_counts[sid] > 0:
+                        self.get_species_hub(sid).train_shared_modules()
+            if not hasattr(self, "map_elites") or self.map_elites is None:
+                self.map_elites = MAPElitesArchive()
+            self.map_elites.update(self.living_organisms(), self.tick)
 
         # Bound deceased organisms & stale relationship edges in memory (already persisted to SQLite)
         if self.tick % 50 == 0:
@@ -1164,18 +1297,19 @@ class SimulationWorld:
                 "resource_items": self.env.visual_resource_items() if (self.tick % 4 == 0 or self.tick <= 2) else None,
             }
 
+    def __getstate__(self) -> Dict[str, Any]:
+        # Strip unpicklable lock and transient spatial grid cleanly without mutating live object attributes
+        state = self.__dict__.copy()
+        state["_lock"] = None
+        state["spatial"] = SpatialGrid(cell_size=6.0)
+        return state
+
     def to_snapshot_blob(self) -> str:
         """Serialize complete simulation state deterministically for persistence and replay."""
         with self._lock:
-            lock = self._lock
-            self._lock = None  # type: ignore
-            self.spatial.clear()
-            try:
-                raw = pickle.dumps(self)
-                compressed = gzip.compress(raw, compresslevel=5)
-                return base64.b64encode(compressed).decode("ascii")
-            finally:
-                self._lock = lock
+            raw = pickle.dumps(self)
+            compressed = gzip.compress(raw, compresslevel=5)
+            return base64.b64encode(compressed).decode("ascii")
 
     @classmethod
     def from_snapshot_blob(cls, blob: str) -> "SimulationWorld":
@@ -1193,13 +1327,24 @@ class SimulationWorld:
             ("active_vfx", []),
             ("pending_db_events", []),
             ("terrain_version", 1),
+            ("species_hubs", {}),
         ):
             if not hasattr(world, attr):
-                setattr(world, attr, list(default_val) if isinstance(default_val, list) else default_val)
+                setattr(world, attr, dict(default_val) if isinstance(default_val, dict) else (list(default_val) if isinstance(default_val, list) else default_val))
+        if not hasattr(world.config, "policy_mode"):
+            world.config.policy_mode = "ppo_sparse"
+        if not hasattr(world, "initial_pop_created"):
+            living_cnt = sum(1 for o in world.organisms.values() if o.alive)
+            world.initial_pop_created = max(0, living_cnt - world.total_births + world.total_deaths)
+        if not hasattr(world, "map_elites") or world.map_elites is None:
+            world.map_elites = MAPElitesArchive()
+        if not hasattr(world, "governance") or world.governance is None:
+            world.governance = ModelGovernanceRegistry()
         if not hasattr(world, "spatial") or world.spatial is None:
             world.spatial = SpatialGrid(cell_size=6.0)
         for org in world.organisms.values():
             org.brain.ensure_action_dim()
+            org.memory.ensure_diff_bank()
             org.skills.setdefault("arcane", 0.05)
             for o_attr, o_def in (
                 ("arcane_energy", 0.0),
@@ -1210,13 +1355,19 @@ class SimulationWorld:
                 ("evo_stage_override", None),
                 ("bone_pose_override", None),
                 ("forced_action", None),
+                ("mpc_steps", 0),
+                ("mean_world_model_error", 0.35),
+                ("last_hazard_pressure", 0.0),
+                ("rnd_novelty_last", 0.0),
             ):
                 if not hasattr(org, o_attr):
                     setattr(org, o_attr, o_def)
+            if not hasattr(org, "visited_biomes") or org.visited_biomes is None:
+                org.visited_biomes = set()
             if org.alive:
                 org.compute_metrics()
         if not world.metrics_history or "civilization_points" not in world.metrics_history[-1]:
             if world.metrics_history and world.metrics_history[-1].get("tick") == world.tick:
                 world.metrics_history.pop()
-            world._record_metrics()
+            world._record_metrics_point()
         return world

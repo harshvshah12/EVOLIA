@@ -141,6 +141,28 @@ class ConstructionEngine:
         self.blueprint_hashes: Dict[str, str] = {}
         self._struct_counter = 0
         self._inv_counter = 0
+        self.attempted_builds = 0
+        self.accepted_builds = 0
+        self.rejected_builds = 0
+        self.rejection_reasons: Dict[str, int] = {}
+
+    def _record_rejection(self, reason: str) -> None:
+        self.rejected_builds = getattr(self, "rejected_builds", 0) + 1
+        if not hasattr(self, "rejection_reasons"):
+            self.rejection_reasons = {}
+        self.rejection_reasons[reason] = self.rejection_reasons.get(reason, 0) + 1
+
+    def validation_summary(self) -> Dict[str, Any]:
+        att = getattr(self, "attempted_builds", 0)
+        acc = getattr(self, "accepted_builds", 0)
+        rej = getattr(self, "rejected_builds", 0)
+        return {
+            "attempted": att,
+            "accepted": acc,
+            "rejected": rej,
+            "pass_rate": round(acc / max(1, att), 4),
+            "rejection_reasons": dict(getattr(self, "rejection_reasons", {})),
+        }
 
     def validate_placement(
         self,
@@ -239,8 +261,10 @@ class ConstructionEngine:
         else:
             candidate = str(rng.choice(["wall", "foundation", "storage", "support"]))
 
-        ok, _reason = self.validate_placement(candidate, x, y, inventory)
+        self.attempted_builds = getattr(self, "attempted_builds", 0) + 1
+        ok, reason = self.validate_placement(candidate, x, y, inventory)
         if not ok:
+            self._record_rejection(reason)
             # Fallback to any component the organism can actually afford and legally place here
             affordable = []
             for comp in COMPONENT_TYPES:
@@ -250,6 +274,7 @@ class ConstructionEngine:
             if not affordable:
                 return None
             candidate = affordable[int(rng.integers(0, len(affordable)))]
+        self.accepted_builds = getattr(self, "accepted_builds", 0) + 1
 
         # Deduct materials (scaled slightly by building efficiency, minimum 60% cost)
         eff_mult = float(np.clip(1.2 - 0.25 * building_efficiency, 0.6, 1.15))

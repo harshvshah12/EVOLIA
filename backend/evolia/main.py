@@ -14,6 +14,8 @@ from pydantic import BaseModel, Field
 from .ai.gemini_console import GeminiObservationService
 from .config import CONFIG
 from .db.database import DatabaseManager
+from .intelligence.benchmarks import summarize_population_benchmarks
+from .intelligence.governance import build_intelligence_overview
 from .simulation.experiments import EXPERIMENT_PRESETS, run_controlled_experiment
 from .simulation.god_mode import GeminiGodCommandService, build_god_mode_actions
 from .simulation.manager import SimulationManager
@@ -64,6 +66,7 @@ class CreateWorldRequest(BaseModel):
     initial_population: int = Field(default=90, ge=10, le=500)
     scarcity_factor: float = Field(default=1.0, ge=0.3, le=2.5)
     learning_enabled: bool = Field(default=True)
+    policy_mode: str = Field(default="ppo_sparse")
 
 
 class SpeedUpdateRequest(BaseModel):
@@ -150,6 +153,7 @@ def create_world(req: CreateWorldRequest) -> Dict[str, Any]:
         initial_population=req.initial_population,
         scarcity_factor=req.scarcity_factor,
         learning_enabled=req.learning_enabled,
+        policy_mode=req.policy_mode,
         auto_start=True,
     )
     return {
@@ -393,6 +397,32 @@ def get_events(event_type: Optional[str] = Query(default=None), limit: int = Que
     if event_type:
         evs = [e for e in evs if e["event_type"] == event_type]
     return {"events": list(reversed(evs[-limit:]))}
+
+
+@app.get("/api/intelligence/overview")
+def intelligence_overview() -> Dict[str, Any]:
+    world = sim_manager.get_active_world()
+    ov = build_intelligence_overview(world)
+    ov["population_benchmarks"] = summarize_population_benchmarks(list(world.organisms.values()))
+    ov["construction_validation"] = world.construction.validation_summary()
+    return ov
+
+
+@app.post("/api/intelligence/checkpoint")
+def create_model_checkpoint(label: str = Query(default="manual")) -> Dict[str, Any]:
+    world = sim_manager.get_active_world()
+    ckpt = world.governance.create_checkpoint(world, label=label)
+    return {"status": "saved", "checkpoint": ckpt, "checkpoints": world.governance.list_checkpoints()}
+
+
+@app.post("/api/intelligence/rollback/{checkpoint_id}")
+def rollback_model_checkpoint(checkpoint_id: str) -> Dict[str, Any]:
+    world = sim_manager.get_active_world()
+    try:
+        rec = world.governance.rollback_checkpoint(world, checkpoint_id)
+        return {"status": "rolled_back", "rollback": rec}
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
 
 # ---------- Experiments ----------

@@ -158,6 +158,7 @@ def build_god_mode_actions(world: SimulationWorld) -> Dict[str, Callable[[Dict[s
                 b = EvoliaBrain(
                     hidden_size=int(round(g.genes["hidden_neurons"])),
                     learning_rate=g.genes["learning_rate"],
+                    policy_mode=getattr(world.config, "policy_mode", "ppo_sparse"),
                 )
                 org = Organism(
                     organism_id=oid,

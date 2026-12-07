@@ -213,19 +213,68 @@ export const OrganismInspectorDrawer: React.FC<Props> = ({
                       {profile.brain.active_connections} ({Math.round(profile.brain.mask_hid_density * 100)}% hid)
                     </div>
                   </div>
-                  <div className="p-3 rounded-lg bg-[#1B1F27] border border-[#2A2F3A]">
-                    <div className="text-slate-400">RL Updates / Loss</div>
+                    <div className="p-3 rounded-lg bg-[#1B1F27] border border-[#2A2F3A]">
+                    <div className="text-slate-400">Policy Mode & Updates</div>
                     <div className="font-mono-num text-sm font-semibold text-teal-300 mt-0.5">
-                      {profile.brain.learning_updates} · {profile.brain.last_loss.toFixed(3)}
+                      {profile.brain.policy_mode || 'ppo_sparse'} · {profile.brain.learning_updates}
                     </div>
                   </div>
                   <div className="p-3 rounded-lg bg-[#1B1F27] border border-[#2A2F3A]">
-                    <div className="text-slate-400">Mean RL Reward</div>
+                    <div className="text-slate-400">Mean RL Reward / KL</div>
                     <div className="font-mono-num text-sm font-semibold text-slate-100 mt-0.5">
-                      {profile.brain.avg_reward.toFixed(4)}
+                      {profile.brain.avg_reward.toFixed(4)} · {(profile.brain.last_kl_approx ?? 0).toFixed(4)}
                     </div>
                   </div>
                 </div>
+
+                {profile.benchmarks && (
+                  <div className="p-4 rounded-lg bg-[#1B1F27] border border-[#2A2F3A] space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs uppercase tracking-wider text-slate-400 font-medium">
+                        Capability Decomposition
+                      </h3>
+                      <span className="text-[11px] font-mono-num text-cyan-300">{profile.benchmarks.benchmark_version}</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-xs font-mono-num">
+                      <div className="p-2 rounded bg-[#14171D] border border-[#262B35]">
+                        <div className="text-slate-400">Inherited Prior</div>
+                        <div className="text-cyan-300 font-semibold">{profile.benchmarks.separation.inherited_genetic_prior.toFixed(3)}</div>
+                      </div>
+                      <div className="p-2 rounded bg-[#14171D] border border-[#262B35]">
+                        <div className="text-slate-400">Lifetime Learned</div>
+                        <div className="text-teal-300 font-semibold">{profile.benchmarks.separation.lifetime_learning_score.toFixed(3)}</div>
+                      </div>
+                      <div className="p-2 rounded bg-[#14171D] border border-[#262B35]">
+                        <div className="text-slate-400">RL Avg Reward</div>
+                        <div className="text-amber-300 font-semibold">{profile.benchmarks.separation.calculated_rl_avg_reward.toFixed(3)}</div>
+                      </div>
+                      <div className="p-2 rounded bg-[#14171D] border border-[#262B35]">
+                        <div className="text-slate-400">Offspring Success</div>
+                        <div className="text-slate-100 font-semibold">{profile.benchmarks.separation.actual_reproductive_success}</div>
+                      </div>
+                    </div>
+
+                    <h4 className="text-[11px] uppercase tracking-wider text-slate-400 pt-1">
+                      12 Cognitive & Behavioral Benchmarks
+                    </h4>
+                    <div className="space-y-1.5 text-xs">
+                      {Object.entries(profile.benchmarks.axes).map(([axis, metric]) => (
+                        <div key={axis} className="space-y-0.5">
+                          <div className="flex justify-between font-mono-num">
+                            <span className="text-slate-300 capitalize font-sans">{axis.replace(/_/g, ' ')}</span>
+                            <span className="text-cyan-300">
+                              {metric.raw.toFixed(2)} ± {metric.uncertainty_se.toFixed(2)}{' '}
+                              <span className="text-slate-500">({metric.trials}t)</span>
+                            </span>
+                          </div>
+                          <div className="h-1 bg-[#14171D] rounded overflow-hidden">
+                            <div className="h-full bg-cyan-400" style={{ width: `${Math.min(100, metric.raw * 100)}%` }} />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="p-4 rounded-lg bg-[#1B1F27] border border-[#2A2F3A]">
                   <h3 className="text-xs uppercase tracking-wider text-slate-400 font-medium mb-2">

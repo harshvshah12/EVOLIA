@@ -368,3 +368,181 @@ def test_17_god_mode_boon_bane_and_evolutionary_stages(tmp_path):
         m.sim_manager.shutdown()
         test_db.close()
         m.db, m.sim_manager, m.ai_console, m.god_console, m.god_mode_unlocked = orig_db, orig_mgr, orig_ai, orig_god, orig_unlock
+
+
+def test_18_differentiable_memory_affects_later_decisions():
+    """Verify differentiable key-value attention memory measurably alters later action selection."""
+    from evolia.intelligence.brain import ACTION_TO_IDX, EvoliaBrain
+    from evolia.intelligence.memory import OrganismMemory
+
+    brain = EvoliaBrain(hidden_size=12, seed=42, policy_mode="neat_pure")
+    mem = OrganismMemory(capacity=16)
+    obs = np.linspace(0.1, 0.9, OBS_DIM, dtype=np.float32)
+
+    bias_before = mem.ensure_diff_bank().query_action_bias(obs)
+    assert np.allclose(bias_before, 0.0)
+
+    target_idx = ACTION_TO_IDX["gather"]
+    for t in range(1, 6):
+        mem.ensure_diff_bank().write(obs, target_idx, outcome=1.0, tick=t)
+
+    bias_after = mem.ensure_diff_bank().query_action_bias(obs)
+    assert bias_after[target_idx] > 0.25
+    assert mem.ensure_diff_bank().decisions_influenced >= 1
+
+    # Frozen brain + memory bias consistently favors the recalled high-reward action vs unremembered runs
+    hits_without = sum(1 for k in range(30) if brain.select_action(obs, rng=np.random.default_rng(k))[0] == target_idx)
+    hits_with = sum(1 for k in range(30) if brain.select_action(obs, action_biases=bias_after, rng=np.random.default_rng(k))[0] == target_idx)
+    assert hits_with > hits_without
+
+
+def test_19_benchmarks_and_genetic_vs_learning_separation():
+    """Verify 12 independent benchmarks with uncertainty & separation of inheritance vs learning vs reward vs reproduction."""
+    from evolia.intelligence.benchmarks import BENCHMARK_AXES, compute_organism_benchmarks
+
+    w_learned = _make_world(seed=88, pop=20, learning=True)
+    w_frozen = _make_world(seed=88, pop=20, learning=False)
+    w_learned.step(30)
+    w_frozen.step(30)
+
+    org_l = max(w_learned.living_organisms(), key=lambda o: o.brain.learning_updates)
+    org_f = w_frozen.living_organisms()[0]
+
+    b_l = compute_organism_benchmarks(org_l)
+    b_f = compute_organism_benchmarks(org_f)
+
+    assert set(b_l["axes"].keys()) == set(BENCHMARK_AXES)
+    assert len(b_l["axes"]) == 12
+    for ax in BENCHMARK_AXES:
+        entry = b_l["axes"][ax]
+        assert "raw" in entry and "trials" in entry and "difficulty" in entry and "uncertainty_se" in entry
+        assert entry["version"] == "bench-v2.0"
+
+    assert b_l["separation"]["lifetime_learning_score"] > b_f["separation"]["lifetime_learning_score"]
+    assert b_f["separation"]["inherited_genetic_prior"] > 0.0
+    assert org_f.brain.learning_updates == 0
+
+
+def test_20_architecture_variants_and_species_hub_calibration():
+    """Verify PPO-Sparse, GRU-PPO, MAPPO, and NEAT-Pure + shared CNN/RND/WorldModel/GAT calibration & QD."""
+    from evolia.intelligence.governance import verify_simulation_invariants
+
+    for mode in ("ppo_sparse", "gru_ppo", "mappo", "neat_pure"):
+        cfg = SimulationConfig(
+            world_id=f"arch-{mode}",
+            seed=42,
+            width=36,
+            height=36,
+            initial_population=18,
+            learning_enabled=(mode != "neat_pure"),
+            policy_mode=mode,
+        )
+        w = SimulationWorld(cfg)
+        w.step(20)
+        inv = verify_simulation_invariants(w)
+        assert inv["all_passed"], f"Invariants failed for {mode}: {inv}"
+        qd = w.map_elites.summary()
+        assert qd["occupied_niches"] >= 1
+        hub = next(iter(w.species_hubs.values()))
+        cal = hub.world_model.calibration_summary()
+        assert cal["calibration_samples"] >= 1
+        if mode != "neat_pure":
+            assert hub.perception.updates >= 1
+            assert hub.world_model.updates >= 1
+        if mode == "gru_ppo":
+            assert any(o.brain.hidden_state is not None for o in w.living_organisms())
+
+
+def test_21_social_learning_toggle_and_physical_build_rejections():
+    """Verify social learning ablation blocks imitation and invalid constructions record exact rejections."""
+    w = _make_world(seed=65, pop=10, learning=True)
+    # Force an impossible build attempt with empty inventory
+    orgs = w.living_organisms()
+    a = orgs[0]
+    res_fail = w.construction.attempt_experiment_or_construct(
+        tick=1,
+        organism_id=a.organism_id,
+        species_id=a.species_id,
+        generation=a.generation,
+        x=5,
+        y=5,
+        inventory={"food": 0.0, "water": 0.0, "wood": 0.0, "stone": 0.0, "organic": 0.0, "minerals": 0.0},
+        known_blueprints=[],
+        building_efficiency=1.0,
+        preferred_material="wood",
+        problem="storm_shelter",
+        rng=w.rng,
+    )
+    assert res_fail is None
+    vsum = w.construction.validation_summary()
+    assert vsum["rejected"] >= 1
+    assert any(k.startswith("insufficient_") for k in vsum["rejection_reasons"])
+
+    # Social learning disabled stops cultural blueprint transfer during forced cooperate
+    w_no_sl = SimulationWorld(SimulationConfig(seed=65, width=32, height=32, initial_population=4, social_learning_enabled=False))
+    o1, o2 = w_no_sl.living_organisms()[:2]
+    o1.x, o1.y = 16.0, 16.0
+    o2.x, o2.y = 16.4, 16.4
+    o1.known_blueprints = ["inv-9999"]
+    o2.known_blueprints = []
+    o1.forced_action = "cooperate"
+    w_no_sl.step(1)
+    assert "inv-9999" not in o2.known_blueprints
+    assert o1.social_transmissions == 0
+
+    w_with_sl = SimulationWorld(SimulationConfig(seed=65, width=32, height=32, initial_population=4, social_learning_enabled=True))
+    s1, s2 = w_with_sl.living_organisms()[:2]
+    s1.x, s1.y = 16.0, 16.0
+    s2.x, s2.y = 16.4, 16.4
+    s1.known_blueprints = ["inv-9999"]
+    s2.known_blueprints = []
+    s1.forced_action = "cooperate"
+    w_with_sl.step(1)
+    assert "inv-9999" in s2.known_blueprints
+    assert s1.social_transmissions >= 1
+
+
+def test_22_statistical_experiments_governance_checkpoints_and_non_conscious_framing():
+    """Verify statistical experiment CIs/effect-sizes/p-values, model rollback, 15 AI tools & non-conscious disclaimer."""
+    from evolia.intelligence.governance import build_intelligence_overview
+    from evolia.simulation.experiments import run_controlled_experiment
+
+    exp = run_controlled_experiment("learning_ablation", seeds=[101, 202], ticks=25, initial_population=18)
+    assert exp["invariants_all_passed"] is True
+    assert "avg_intelligence" in exp["statistical_comparisons"]
+    cmp_row = exp["statistical_comparisons"]["avg_intelligence"]
+    assert "cohens_d" in cmp_row and "p_value" in cmp_row
+    first_var = next(iter(exp["variant_stats"].values()))
+    assert "ci_95_low" in first_var["avg_intelligence"] and "ci_95_high" in first_var["avg_intelligence"]
+
+    w = _make_world(seed=77, pop=16)
+    w.step(15)
+    ckpt = w.governance.create_checkpoint(w, label="pre_perturb")
+    hub = next(iter(w.species_hubs.values()))
+    orig_w = hub.world_model.head_a_1.weight.detach().clone()
+    with np.errstate(all="ignore"):
+        import torch
+        with torch.no_grad():
+            hub.world_model.head_a_1.weight.fill_(9.0)
+    rb = w.governance.rollback_checkpoint(w, ckpt["checkpoint_id"])
+    assert rb["restored_hubs"] >= 1
+    assert np.allclose(orig_w.numpy(), hub.world_model.head_a_1.weight.detach().numpy())
+
+    ov = build_intelligence_overview(w)
+    assert ov["algorithm_registry"]["total_evaluated"] >= 70
+    assert "non-conscious" in ov["governance"]["affective_disclaimer"].lower()
+    assert w.living_organisms()[0].emotions.metadata_disclaimer() == "non_conscious_homeostatic_control_state"
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db = DatabaseManager(f"sqlite:///{(Path(tmpdir) / 'tools15.db').as_posix()}")
+        try:
+            tools = build_readonly_tools(w, db)
+            assert len(tools) == 15
+            assert "get_intelligence_benchmarks" in tools
+            assert "get_model_governance_and_algorithms" in tools
+            b_res = tools["get_intelligence_benchmarks"]({})
+            assert b_res["benchmark_version"] == "bench-v2.0"
+            g_res = tools["get_model_governance_and_algorithms"]({})
+            assert g_res["invariants"]["all_passed"] is True
+        finally:
+            db.close()

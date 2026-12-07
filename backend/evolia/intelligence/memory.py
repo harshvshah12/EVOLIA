@@ -1,9 +1,11 @@
-"""Multi-Tier Organism Memory System: Working, Episodic, Semantic, Spatial, Social."""
+"""Multi-Tier Organism Memory System + Differentiable Key-Value Neural Attention Recall."""
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Deque, Dict, List, Optional, Tuple
+
+import numpy as np
 
 
 @dataclass
@@ -48,27 +50,90 @@ class SpatialEntry:
         }
 
 
+@dataclass
+class NeuralMemorySlot:
+    key: np.ndarray  # 8-dim normalized observation context key
+    action_idx: int
+    outcome: float
+    tick: int
+
+
+class DifferentiableMemoryBank:
+    """
+    Content-addressable Key-Value Neural Attention Memory (softmax cosine attention).
+    Enables prior experiences to directly bias present policy logits & quantifies memory decision impact.
+    """
+
+    def __init__(self, capacity: int = 24, num_actions: int = 19) -> None:
+        self.capacity = max(8, capacity)
+        self.num_actions = num_actions
+        self.slots: Deque[NeuralMemorySlot] = deque(maxlen=self.capacity)
+        self.queries_count: int = 0
+        self.decisions_influenced: int = 0
+        self.last_top_attention: float = 0.0
+
+    def write(self, obs_vec: np.ndarray, action_idx: int, outcome: float, tick: int) -> None:
+        # Project first 8 normalized features cleanly into unit-norm attention key
+        k = np.asarray(obs_vec[:8], dtype=np.float32)
+        norm = float(np.linalg.norm(k))
+        if norm > 1e-6:
+            k = k / norm
+        self.slots.append(
+            NeuralMemorySlot(key=k.copy(), action_idx=int(action_idx), outcome=float(outcome), tick=int(tick))
+        )
+
+    def query_action_bias(self, obs_vec: np.ndarray, tau: float = 0.25) -> np.ndarray:
+        """Compute attention-weighted action preference vector over recalled episodic context slots."""
+        bias = np.zeros(self.num_actions, dtype=np.float32)
+        if not self.slots:
+            return bias
+
+        self.queries_count += 1
+        q = np.asarray(obs_vec[:8], dtype=np.float32)
+        norm = float(np.linalg.norm(q))
+        if norm > 1e-6:
+            q = q / norm
+
+        keys = np.stack([s.key for s in self.slots], axis=0)  # [M, 8]
+        sims = (keys @ q) / max(0.05, tau)
+        sims = sims - np.max(sims)
+        attn = np.exp(sims)
+        attn = attn / max(1e-8, float(np.sum(attn)))
+        self.last_top_attention = float(np.max(attn))
+
+        for w, slot in zip(attn, self.slots):
+            if 0 <= slot.action_idx < self.num_actions:
+                bias[slot.action_idx] += float(w) * float(np.clip(slot.outcome, -1.0, 1.0)) * 0.9
+
+        if float(np.max(np.abs(bias))) > 0.04:
+            self.decisions_influenced += 1
+        return np.clip(bias, -0.65, 0.75).astype(np.float32)
+
+
 class OrganismMemory:
-    """Bounded 5-subsystem memory with importance-weighted selective retention."""
+    """Bounded 5-subsystem memory + Differentiable Key-Value Neural Attention Bank."""
 
     def __init__(self, capacity: int = 24) -> None:
         self.capacity = max(8, int(capacity))
-        # 1. Working memory (short-term sliding window)
         self.working: Deque[Dict[str, Any]] = deque(maxlen=8)
-        # 2. Episodic memory (salient events sorted/retained by importance)
         self.episodic: List[EpisodicEntry] = []
-        # 3. Semantic memory: (action_name, biome_name) -> running expected value
         self.semantic: Dict[str, float] = {}
-        # 4. Spatial memory: key = f"{kind}:{x}:{y}" -> SpatialEntry
         self.spatial: Dict[str, SpatialEntry] = {}
-        # 5. Social memory: peer_id -> {"last_outcome": float, "trust_hint": float, "last_tick": int, "count": int}
         self.social: Dict[str, Dict[str, Any]] = {}
+        self.diff_bank: DifferentiableMemoryBank = DifferentiableMemoryBank(capacity=self.capacity)
+        self.spatial_recall_hits: int = 0
+
+    def ensure_diff_bank(self) -> DifferentiableMemoryBank:
+        if not hasattr(self, "diff_bank") or self.diff_bank is None:
+            self.diff_bank = DifferentiableMemoryBank(capacity=getattr(self, "capacity", 24))
+        if not hasattr(self, "spatial_recall_hits"):
+            self.spatial_recall_hits = 0
+        return self.diff_bank
 
     def record_working(self, tick: int, action: str, biome: str, reward: float) -> None:
         self.working.append(
             {"tick": tick, "action": action, "biome": biome, "reward": round(reward, 3)}
         )
-        # Update semantic association
         sem_key = f"{action}@{biome}"
         prev = self.semantic.get(sem_key, 0.0)
         self.semantic[sem_key] = round(0.85 * prev + 0.15 * reward, 4)
@@ -98,7 +163,6 @@ class OrganismMemory:
         )
         self.episodic.append(entry)
         if len(self.episodic) > self.capacity:
-            # Selective retention: keep highest importance + most recent entries
             self.episodic.sort(key=lambda e: (e.importance + 0.002 * e.tick), reverse=True)
             self.episodic = self.episodic[: self.capacity]
 
@@ -106,7 +170,6 @@ class OrganismMemory:
         key = f"{kind}:{x}:{y}"
         self.spatial[key] = SpatialEntry(kind=kind, x=x, y=y, strength=float(strength), last_tick=tick)
         if len(self.spatial) > self.capacity:
-            # Prune oldest/weakest spatial memories
             oldest_key = min(
                 self.spatial.keys(),
                 key=lambda k: self.spatial[k].strength * 10.0 + self.spatial[k].last_tick * 0.01,
@@ -125,6 +188,8 @@ class OrganismMemory:
             if score > best_score:
                 best_score = score
                 best = entry
+        if best is not None:
+            self.spatial_recall_hits = getattr(self, "spatial_recall_hits", 0) + 1
         return best
 
     def record_social(self, peer_id: str, outcome: float, tick: int) -> None:
@@ -150,6 +215,7 @@ class OrganismMemory:
 
     def summarize(self) -> Dict[str, Any]:
         top_sem = sorted(self.semantic.items(), key=lambda kv: abs(kv[1]), reverse=True)[:12]
+        bank = self.ensure_diff_bank()
         return {
             "capacity": self.capacity,
             "working": list(self.working),
@@ -157,6 +223,13 @@ class OrganismMemory:
             "semantic": {k: v for k, v in top_sem},
             "spatial": [s.to_dict() for s in sorted(self.spatial.values(), key=lambda x: x.last_tick, reverse=True)[:12]],
             "social": dict(list(self.social.items())[:12]),
+            "differentiable_memory": {
+                "slots_used": len(bank.slots),
+                "queries_count": bank.queries_count,
+                "decisions_influenced": bank.decisions_influenced,
+                "last_top_attention": round(bank.last_top_attention, 4),
+                "spatial_recall_hits": getattr(self, "spatial_recall_hits", 0),
+            },
             "counts": {
                 "working": len(self.working),
                 "episodic": len(self.episodic),

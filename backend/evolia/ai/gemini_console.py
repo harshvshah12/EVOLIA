@@ -10,6 +10,8 @@ import httpx
 
 from ..config import CONFIG
 from ..db.database import DatabaseManager
+from ..intelligence.benchmarks import compute_organism_benchmarks, summarize_population_benchmarks
+from ..intelligence.governance import build_intelligence_overview
 from ..simulation.engine import SimulationWorld
 
 
@@ -165,6 +167,27 @@ def build_readonly_tools(world: SimulationWorld, db: DatabaseManager) -> Dict[st
             evs = [e for e in evs if e["event_type"] == ev_type]
         return {"events": evs[-limit:]}
 
+    def get_intelligence_benchmarks(args: Dict[str, Any]) -> Dict[str, Any]:
+        oid = str(args.get("organism_id", "")).strip()
+        if oid and oid in world.organisms:
+            org = world.organisms[oid]
+            return {
+                "organism_id": oid,
+                "benchmarks": compute_organism_benchmarks(org),
+                "brain": org.brain.architecture_summary(),
+            }
+        return summarize_population_benchmarks(list(world.organisms.values()))
+
+    def get_model_governance_and_algorithms(_args: Dict[str, Any]) -> Dict[str, Any]:
+        ov = build_intelligence_overview(world)
+        ov["algorithm_registry_summary"] = {
+            "total_evaluated": ov["algorithm_registry"]["total_evaluated"],
+            "counts": ov["algorithm_registry"]["counts"],
+            "included_names": [a["name"] for a in ov["algorithm_registry"]["algorithms"] if a["status"] != "rejected_deferred"],
+        }
+        del ov["algorithm_registry"]
+        return ov
+
     return {
         "get_world_state": get_world_state,
         "get_population_statistics": get_population_statistics,
@@ -179,6 +202,8 @@ def build_readonly_tools(world: SimulationWorld, db: DatabaseManager) -> Dict[st
         "get_environmental_history": get_environmental_history,
         "compare_experiments": compare_experiments,
         "retrieve_simulation_events": retrieve_simulation_events,
+        "get_intelligence_benchmarks": get_intelligence_benchmarks,
+        "get_model_governance_and_algorithms": get_model_governance_and_algorithms,
     }
 
 
@@ -273,17 +298,31 @@ TOOL_DECLARATIONS = [
             },
         },
     },
+    {
+        "name": "get_intelligence_benchmarks",
+        "description": "Retrieve the 12-axis independent intelligence benchmarks (raw scores, trials, difficulty, uncertainty) and inherited vs learned vs reward vs reproduction breakdown.",
+        "parameters": {
+            "type": "object",
+            "properties": {"organism_id": {"type": "string", "description": "Optional organism ID; omit for population aggregates"}},
+        },
+    },
+    {
+        "name": "get_model_governance_and_algorithms",
+        "description": "Retrieve active neural architecture registry counts, model versions, world-model ECE calibration, MAP-Elites QD coverage, accounting invariants, and reward-hacking audit.",
+        "parameters": {"type": "object", "properties": {}},
+    },
 ]
 
 SYSTEM_INSTRUCTION = """You are the EVOLIA Scientific Observation Assistant.
 You operate strictly in READ-ONLY Observer Mode over a live artificial-life simulation.
 RULES:
 1. ALWAYS use the provided read-only tools to inspect actual simulation data before answering factual questions.
-2. NEVER invent organism IDs, species names, population numbers, inventions, relationships, or evolutionary histories.
-3. Cite exact observed IDs, ticks, generations, and numbers returned by your tool calls.
-4. If a requested entity, invention, or event does not exist yet in the simulation records, explicitly state that it has not occurred yet.
-5. Any forward-looking forecast or hypothesis about what might happen next MUST be explicitly labeled as a **Prediction (Uncertain)** and explain uncertainty.
-6. Keep answers crisp, structured, and scientifically honest."""
+2. NEVER invent organism IDs, species names, population numbers, inventions, relationships, benchmarks, or evolutionary histories.
+3. Cite exact observed IDs, ticks, generations, benchmark axes/trials/versions, and numbers returned by your tool calls.
+4. Distinguish inherited genetic capability, lifetime learning, calculated RL reward, and reproductive success.
+5. NEVER label simulated affective states (fear, curiosity, attachment, stress, etc.) as consciousness, sentience, or subjective feelings — treat them as numerical control variables.
+6. Any forward-looking forecast or hypothesis about what might happen next MUST be explicitly labeled as a **Prediction (Uncertain)** and explain uncertainty.
+7. Keep answers crisp, structured, and scientifically honest."""
 
 
 DEFAULT_MODEL_FALLBACKS = (
@@ -395,6 +434,19 @@ def _local_grounded_answer(
         )
         lines.append(
             f"- **Communication Convergence**: {cm.get('total_signals', 0)} signals sent, accuracy **{cm.get('signal_accuracy', 0)}**, convention convergence **{cm.get('convention_convergence', 0)}** across {cm.get('vocabulary_active', 0)}/{cm.get('vocabulary_capacity', 8)} symbols."
+        )
+    elif any(w in q for w in ("benchmark", "algorithm", "govern", "calibrat", "invariant", "hacking", "ppo", "mappo", "gru", "map-elites")):
+        bench = call_ro("get_intelligence_benchmarks")
+        gov = call_ro("get_model_governance_and_algorithms")
+        sep = bench.get("capability_separation_means", {})
+        lines.append(
+            f"- **Intelligence Suite (`{bench.get('benchmark_version')}`)**: Inherited prior `{sep.get('inherited_genetic_prior')}`, Lifetime learning `{sep.get('lifetime_learning_score')}`, RL reward `{sep.get('calculated_rl_avg_reward')}`, Mean offspring `{sep.get('actual_reproductive_success')}`."
+        )
+        g = gov.get("governance", {})
+        inv = gov.get("invariants", {})
+        qd = gov.get("map_elites", {})
+        lines.append(
+            f"- **Governance & Safety**: Policy `{g.get('policy_mode')}`, Hash `{g.get('hyperparams_hash')}`, Invariants `{inv.get('all_passed')}`, QD coverage `{qd.get('coverage_ratio')}` ({qd.get('occupied_niches')}/{qd.get('total_niches')} niches), Algorithms `{gov.get('algorithm_registry_summary', {}).get('counts')}`."
         )
     elif any(w in q for w in ("predict", "happen", "next", "future", "forecast")):
         env = call_ro("get_environmental_history")

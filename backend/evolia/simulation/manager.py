@@ -61,6 +61,7 @@ class SimulationManager:
         initial_population: int = 90,
         scarcity_factor: float = 1.0,
         learning_enabled: bool = True,
+        policy_mode: str = "ppo_sparse",
         auto_start: bool = True,
     ) -> SimulationWorld:
         cfg = SimulationConfig(
@@ -73,6 +74,7 @@ class SimulationManager:
             initial_population=initial_population,
             scarcity_factor=scarcity_factor,
             learning_enabled=learning_enabled,
+            policy_mode=policy_mode,
         )
         world = SimulationWorld(cfg)
         self.worlds[world.world_id] = world

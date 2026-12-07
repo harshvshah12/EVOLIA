@@ -312,6 +312,8 @@ export interface OrganismProfile {
     grouped: Record<string, Record<string, number>>;
   };
   brain: {
+    policy_mode?: string;
+    policy_version?: string;
     input_dim: number;
     hidden_neurons: number;
     output_actions: number;
@@ -320,6 +322,9 @@ export interface OrganismProfile {
     learning_rate: number;
     learning_updates: number;
     last_loss: number;
+    last_kl_approx?: number;
+    last_clip_fraction?: number;
+    learning_speed_slope?: number;
     avg_reward: number;
     cumulative_reward: number;
     topology_mutations: number;
@@ -327,6 +332,20 @@ export interface OrganismProfile {
     mask_in_density: number;
     mask_hid_density: number;
   };
+  benchmarks?: {
+    benchmark_version: string;
+    composite_index: number;
+    axes: Record<string, { raw: number; trials: number; difficulty: number; uncertainty_se: number; version: string }>;
+    separation: {
+      inherited_genetic_prior: number;
+      lifetime_learning_score: number;
+      calculated_rl_avg_reward: number;
+      calculated_rl_cumulative_reward: number;
+      actual_reproductive_success: number;
+      actual_living_offspring_links: number;
+    };
+  };
+  affective_framing?: string;
   brain_weights_preview: {
     hidden_size: number;
     fc_in_sample: number[][];

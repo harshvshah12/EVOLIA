@@ -359,7 +359,19 @@ export const DigitalBrainLabPanel: React.FC<{
   onSelectOrganism: (id: string) => void;
 }> = ({ organisms, history, onSelectOrganism }) => {
   const [topProfile, setTopProfile] = useState<OrganismProfile | null>(null);
+  const [intelOverview, setIntelOverview] = useState<any>(null);
+  const [algoFilter, setAlgoFilter] = useState<'all' | 'included' | 'rejected'>('all');
+  const [algoQuery, setAlgoQuery] = useState('');
+  const [ckptMsg, setCkptMsg] = useState<string | null>(null);
   const topOrg = [...organisms].sort((a, b) => b.intel - a.intel)[0];
+
+  const loadOverview = () => {
+    evoliaApi.getIntelligenceOverview().then(setIntelOverview).catch(() => {});
+  };
+
+  useEffect(() => {
+    loadOverview();
+  }, [organisms.length]);
 
   useEffect(() => {
     if (topOrg) {
@@ -367,17 +379,39 @@ export const DigitalBrainLabPanel: React.FC<{
     }
   }, [topOrg?.id]);
 
+  const gov = intelOverview?.governance;
+  const inv = intelOverview?.invariants;
+  const qd = intelOverview?.map_elites;
+  const popBench = intelOverview?.population_benchmarks;
+  const cVal = intelOverview?.construction_validation;
+  const algos: any[] = intelOverview?.algorithm_registry?.algorithms || [];
+  const filteredAlgos = algos.filter((a) => {
+    const matchStatus =
+      algoFilter === 'all' ||
+      (algoFilter === 'included' && a.status !== 'rejected_deferred') ||
+      (algoFilter === 'rejected' && a.status === 'rejected_deferred');
+    const q = algoQuery.trim().toLowerCase();
+    const matchQ =
+      !q ||
+      a.name.toLowerCase().includes(q) ||
+      a.category.toLowerCase().includes(q) ||
+      a.justification.toLowerCase().includes(q);
+    return matchStatus && matchQ;
+  });
+
+  const firstHub: any = intelOverview?.species_hubs ? Object.values(intelOverview.species_hubs)[0] : null;
+
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card
           title="Population Intelligence & Learning Trajectory"
-          subtitle="Measured from RL reward, memory richness, and discovered skills"
+          subtitle="Derived from 12 empirical benchmarks, PPO updates, and differentiable memory impact"
         >
           <MultiSeriesChart
             data={history as any}
             series={[
-              { key: 'avg_intelligence', label: 'Mean Intelligence', color: '#06B6D4' },
+              { key: 'avg_intelligence', label: 'Mean Composite Index', color: '#06B6D4' },
               { key: 'avg_fitness', label: 'Mean Fitness', color: '#14B8A6' },
             ]}
             height={200}
@@ -400,12 +434,15 @@ export const DigitalBrainLabPanel: React.FC<{
                   <div className="text-lg font-semibold text-teal-300">{topProfile.brain.active_connections}</div>
                 </div>
                 <div className="p-3 rounded bg-[#14171D] border border-[#262B35]">
-                  <div className="text-slate-400">RL Updates</div>
+                  <div className="text-slate-400">PPO Updates</div>
                   <div className="text-lg font-semibold text-amber-300">{topProfile.brain.learning_updates}</div>
                 </div>
               </div>
               <div className="flex items-center justify-between text-xs text-slate-300">
-                <span>Metabolic Brain Cost: <span className="font-mono-num text-slate-100">{topProfile.brain.metabolic_cost}</span> / tick</span>
+                <span>
+                  Mode <span className="font-mono-num text-cyan-300">{topProfile.brain.policy_mode || 'ppo_sparse'}</span> · Cost{' '}
+                  <span className="font-mono-num text-slate-100">{topProfile.brain.metabolic_cost}</span>/tick
+                </span>
                 <button
                   onClick={() => onSelectOrganism(topProfile.organism_id)}
                   className="px-3 py-1.5 rounded bg-cyan-500/15 border border-cyan-500/40 text-cyan-300 hover:bg-cyan-500/25"
@@ -419,6 +456,185 @@ export const DigitalBrainLabPanel: React.FC<{
           )}
         </Card>
       </div>
+
+      {intelOverview && (
+        <>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <Card
+              title="Model Governance & Safety Audits"
+              subtitle={`Version ${gov?.governance_version} · Hash ${gov?.hyperparams_hash}`}
+            >
+              <div className="space-y-2.5 text-xs">
+                <div className="grid grid-cols-2 gap-2 font-mono-num">
+                  <div className="p-2.5 rounded bg-[#14171D] border border-[#262B35]">
+                    <div className="text-slate-400">Physical Invariants</div>
+                    <div className={inv?.all_passed ? 'text-teal-300 font-semibold' : 'text-rose-400 font-semibold'}>
+                      {inv?.all_passed ? 'ALL PASSED' : 'VIOLATION'}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded bg-[#14171D] border border-[#262B35]">
+                    <div className="text-slate-400">Reward-Hacking Audit</div>
+                    <div className={gov?.reward_hacking_audit?.status === 'aligned' ? 'text-cyan-300 font-semibold' : 'text-amber-300 font-semibold'}>
+                      {gov?.reward_hacking_audit?.status} (r={gov?.reward_hacking_audit?.reward_outcome_corr ?? 0})
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded bg-[#14171D] border border-[#262B35]">
+                    <div className="text-slate-400">MAP-Elites QD</div>
+                    <div className="text-slate-100 font-semibold">
+                      {qd?.occupied_niches}/{qd?.total_niches} ({((qd?.coverage_ratio || 0) * 100).toFixed(0)}%)
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded bg-[#14171D] border border-[#262B35]">
+                    <div className="text-slate-400">Build Validation Pass</div>
+                    <div className="text-slate-100 font-semibold">
+                      {((cVal?.pass_rate ?? 1) * 100).toFixed(0)}% ({cVal?.rejected ?? 0} rej)
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    onClick={async () => {
+                      const r = await evoliaApi.createModelCheckpoint(`T${intelOverview.tick}`);
+                      setCkptMsg(`Saved ${r.checkpoint.checkpoint_id}`);
+                      loadOverview();
+                    }}
+                    className="px-3 py-1.5 rounded bg-cyan-500/15 border border-cyan-500/40 text-cyan-300 hover:bg-cyan-500/25"
+                  >
+                    Checkpoint Weights
+                  </button>
+                  {gov?.checkpoints?.[0] && (
+                    <button
+                      onClick={async () => {
+                        const r = await evoliaApi.rollbackModelCheckpoint(gov.checkpoints[0].checkpoint_id);
+                        setCkptMsg(`Rolled back ${r.rollback.restored_hubs} hubs, ${r.rollback.restored_brains} brains`);
+                        loadOverview();
+                      }}
+                      className="px-3 py-1.5 rounded bg-[#232833] text-slate-200 hover:bg-amber-500/20 hover:text-amber-300"
+                    >
+                      Rollback Latest
+                    </button>
+                  )}
+                  {ckptMsg && <span className="text-[11px] font-mono-num text-teal-300">{ckptMsg}</span>}
+                </div>
+                <p className="text-[11px] text-slate-400 leading-snug">{gov?.affective_disclaimer}</p>
+              </div>
+            </Card>
+
+            <Card
+              title="Shared Species Hubs & World-Model Calibration"
+              subtitle="Batched 2D CNN, RND Curiosity, GAT Context, and 2-Head Deep Ensemble"
+            >
+              {firstHub ? (
+                <div className="space-y-2.5 text-xs font-mono-num">
+                  <div className="p-2.5 rounded bg-[#14171D] border border-[#262B35]">
+                    <div className="text-slate-400 font-sans">Perception (CNN Autoencoder + RND)</div>
+                    <div className="text-cyan-300 mt-0.5">
+                      Updates: {firstHub.perception?.updates} · Recon MSE: {firstHub.perception?.last_recon_loss} · RND Loss:{' '}
+                      {firstHub.perception?.last_rnd_loss}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded bg-[#14171D] border border-[#262B35]">
+                    <div className="text-slate-400 font-sans">World Model Ensemble Calibration & MPC</div>
+                    <div className="text-teal-300 mt-0.5">
+                      MSE: {firstHub.world_model?.prediction_mse} · ECE: {firstHub.world_model?.ece} · Epistemic σ:{' '}
+                      {firstHub.world_model?.epistemic_std}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded bg-[#14171D] border border-[#262B35]">
+                    <div className="text-slate-400 font-sans">Social GAT + MAPPO Centralized Critic</div>
+                    <div className="text-slate-200 mt-0.5">
+                      Critic Loss: {firstHub.social_gat?.last_critic_loss} · Updates: {firstHub.social_gat?.updates}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-xs text-slate-400">Initializing species hubs...</div>
+              )}
+            </Card>
+
+            <Card
+              title="12-Axis Population Benchmarks"
+              subtitle={`Version ${popBench?.benchmark_version} (n=${popBench?.population_sampled} living sampled)`}
+            >
+              <div className="space-y-1.5 max-h-[235px] overflow-y-auto pr-1 text-xs">
+                {Object.entries(popBench?.axes || {}).map(([ax, st]: [string, any]) => (
+                  <div key={ax} className="space-y-0.5">
+                    <div className="flex justify-between font-mono-num">
+                      <span className="text-slate-300 capitalize font-sans">{ax.replace(/_/g, ' ')}</span>
+                      <span className="text-cyan-300">
+                        {Number(st.mean).toFixed(3)} ± {Number(st.se).toFixed(3)}
+                      </span>
+                    </div>
+                    <div className="h-1 bg-[#14171D] rounded overflow-hidden">
+                      <div className="h-full bg-teal-400" style={{ width: `${Math.min(100, Number(st.mean) * 100)}%` }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          </div>
+
+          <Card
+            title={`Neural Algorithm Research & Justification Matrix (${intelOverview?.algorithm_registry?.total_evaluated || 0} Evaluated)`}
+            subtitle="Explicit technical inclusion vs rejection audit across topologies, RL, MARL, neuroevolution, world models, and generative methods"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div className="flex gap-2 text-xs">
+                {[
+                  { id: 'all', label: `All (${algos.length})` },
+                  { id: 'included', label: `Included (${(intelOverview?.algorithm_registry?.counts?.included_core || 0) + (intelOverview?.algorithm_registry?.counts?.included_experimental || 0)})` },
+                  { id: 'rejected', label: `Rejected (${intelOverview?.algorithm_registry?.counts?.rejected_deferred || 0})` },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    onClick={() => setAlgoFilter(tab.id as any)}
+                    className={`px-3 py-1.5 rounded-lg border ${
+                      algoFilter === tab.id
+                        ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300 font-medium'
+                        : 'bg-[#14171D] border-[#262B35] text-slate-300'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                value={algoQuery}
+                onChange={(e) => setAlgoQuery(e.target.value)}
+                placeholder="Search PPO, GAT, Dreamer, PINNs..."
+                className="px-3 py-1.5 rounded-lg bg-[#111318] border border-[#2A2F3A] text-xs text-slate-100 w-64"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[380px] overflow-y-auto pr-1 text-xs">
+              {filteredAlgos.map((a) => (
+                <div key={a.id} className="p-3 rounded-lg bg-[#14171D] border border-[#262B35] space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-100">{a.name}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-mono-num border shrink-0 ${
+                        a.status === 'included_core'
+                          ? 'border-teal-500/40 bg-teal-500/10 text-teal-300'
+                          : a.status === 'included_experimental'
+                          ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300'
+                          : 'border-slate-600 bg-slate-800/50 text-slate-400'
+                      }`}
+                    >
+                      {a.status.replace('_', ' ')}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-400 font-mono-num">
+                    {a.category} · {a.io_schema}
+                  </div>
+                  <div className="text-slate-300 leading-snug">{a.justification}</div>
+                  <div className="text-[11px] text-slate-500">Cost: {a.cost}</div>
+                </div>
+              ))}
+            </div>
+          </Card>
+        </>
+      )}
     </div>
   );
 };
@@ -722,7 +938,7 @@ export const AnalyticsExperimentsPanel: React.FC<{ history: SimMetricsPoint[] }>
   const handleRun = async () => {
     setRunning(true);
     try {
-      const res = await evoliaApi.runExperiment({ preset_key: selectedPreset, seeds: [101, 202], ticks: 70 });
+      const res = await evoliaApi.runExperiment({ preset_key: selectedPreset, seeds: [101, 202, 303], ticks: 70 });
       setExpHistory((prev) => [res, ...prev]);
     } finally {
       setRunning(false);
@@ -782,11 +998,30 @@ export const AnalyticsExperimentsPanel: React.FC<{ history: SimMetricsPoint[] }>
         <div className="space-y-4">
           {expHistory.map((exp) => (
             <div key={exp.experiment_id} className="p-4 rounded-xl bg-[#14171D] border border-[#262B35] space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="font-semibold text-slate-100">{exp.name}</h4>
-                <span className="text-xs font-mono-num text-slate-400">{exp.experiment_id}</span>
+                <div className="flex items-center gap-2 text-xs font-mono-num">
+                  {exp.invariants_all_passed !== undefined && (
+                    <span className={exp.invariants_all_passed ? 'text-teal-300' : 'text-rose-400'}>
+                      Invariants: {exp.invariants_all_passed ? 'PASS' : 'FAIL'}
+                    </span>
+                  )}
+                  <span className="text-slate-400">{exp.experiment_id}</span>
+                </div>
               </div>
               <p className="text-xs text-slate-400">{exp.hypothesis}</p>
+              {exp.statistical_comparisons && Object.keys(exp.statistical_comparisons).length > 0 && (
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-2 text-[11px] font-mono-num">
+                  {Object.entries(exp.statistical_comparisons).map(([metric, cmp]: [string, any]) => (
+                    <div key={metric} className="p-2 rounded bg-[#181B21] border border-[#2A2F3A]">
+                      <div className="text-slate-400">{metric}</div>
+                      <div className="text-cyan-300">
+                        Δ {cmp.delta_mean >= 0 ? '+' : ''}{cmp.delta_mean} · d={cmp.cohens_d} · p={cmp.p_value}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs font-mono-num">
                 {(exp.results || []).map((r: any) => (
                   <div key={r.result_id} className="p-3 rounded bg-[#181B21] border border-[#2A2F3A]">
@@ -798,6 +1033,8 @@ export const AnalyticsExperimentsPanel: React.FC<{ history: SimMetricsPoint[] }>
                       <span>Intel: {r.metrics.avg_intelligence}</span>
                       <span>Inventions: {r.metrics.inventions}</span>
                       <span>Signal Acc: {r.metrics.signal_accuracy}</span>
+                      {r.world_model_ece !== undefined && <span>WM ECE: {r.world_model_ece}</span>}
+                      {r.qd_coverage !== undefined && <span>QD Cov: {(r.qd_coverage * 100).toFixed(0)}%</span>}
                     </div>
                   </div>
                 ))}

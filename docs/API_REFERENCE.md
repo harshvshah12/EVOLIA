@@ -2,25 +2,19 @@
 
 ## REST Endpoints
 
-- `GET /api/health` — Server status, Observer/God Mode state, Gemini configuration status.
-- `GET /api/worlds` — List persisted worlds.
-- `POST /api/worlds` — Generate and activate a new seeded world.
-- `POST /api/worlds/{world_id}/activate` — Switch active world from persisted snapshots.
-- `GET /api/world/current` — Full summary, terrain payload, and live frame.
-- `POST /api/simulation/pause` / `POST /api/simulation/resume` — Pause or resume background daemon.
-- `POST /api/simulation/step` — Advance deterministic ticks manually (`{ "steps": 10 }`).
-- `POST /api/simulation/speed` — Configure `ticks_per_second` (`0.5` to `30.0`).
-- `POST /api/simulation/snapshot` / `GET /api/simulation/snapshots` — Save and list checkpoints.
-- `POST /api/simulation/restore/{snapshot_id}` — Restore exact simulation state from checkpoint.
-- `GET /api/organisms` / `GET /api/organisms/{organism_id}` — List and deep-inspect organisms.
-- `GET /api/evolution` — Species list, phylogenetic edges, and diversity history.
-- `GET /api/social` — Affective averages, relationship edges, communication convention matrix.
-- `GET /api/innovation` — Invention museum, structures, and civilization summary.
-- `GET /api/events` — Filterable chronological event log.
-- `GET /api/experiments` / `POST /api/experiments/run` — Run multi-seed controlled comparisons.
-- `POST /api/ai/ask` — Query the grounded Gemini observation assistant.
-- `POST /api/god-mode/intervene` — Locked (`403 Forbidden`) while `EVOLIA_GOD_MODE_ENABLED=false`.
+- `GET /api/health` — Server status, Observer/God Mode state, Gemini model & configuration status.
+- `GET /api/worlds` / `POST /api/worlds` / `POST /api/worlds/{world_id}/activate` — List, create (with selectable `policy_mode`), or switch persisted worlds.
+- `GET /api/world/current` / `GET /api/world/terrain` — Summary, compact terrain payload, and live frame.
+- `POST /api/simulation/pause` / `POST /api/simulation/resume` / `POST /api/simulation/step` / `POST /api/simulation/speed` — Simulation controls & adaptive TPS pacing.
+- `POST /api/simulation/snapshot` / `GET /api/simulation/snapshots` / `POST /api/simulation/restore/{snapshot_id}` — Checkpoint save, list, and deterministic restore.
+- `GET /api/organisms` / `GET /api/organisms/{organism_id}` — List and deep-inspect organisms (including 12-axis benchmarks, capability decomposition, and differentiable memory).
+- `GET /api/intelligence/overview` — Complete 77-algorithm evaluation registry, 12-axis population benchmarks, MAP-Elites QD coverage, World-Model calibration, accounting invariants, and reward-hacking audit.
+- `POST /api/intelligence/checkpoint` / `POST /api/intelligence/rollback/{checkpoint_id}` — Save and roll back live species-hub and top organism neural weights.
+- `GET /api/evolution` / `GET /api/social` / `GET /api/innovation` / `GET /api/events` — Phylogenetic lineages, affective/GAT social metrics, communication conventions, Invention Museum, and event ledger.
+- `GET /api/experiments` / `POST /api/experiments/run` — Execute multi-seed architecture benchmarks and ablations returning 95% CIs, Cohen's *d*, *p*-values, ECE, and invariant checks.
+- `POST /api/ai/ask` — Query the grounded Gemini observation assistant (15 read-only simulation tools with automatic multi-model cascade).
+- `POST /api/god-mode/unlock` / `POST /api/god-mode/intervene` / `POST /api/god-mode/command` / `POST /api/prayers/{prayer_id}/answer` — Explicitly unlocked God Mode controls & Sacred Shrine prayer responses.
 
 ## WebSocket
 
-- `WS /ws/world` — Streams `world_init` on connect, then `world_frame` JSON updates whenever `world.tick` advances.
+- `WS /ws/world` — Streams `world_init` on connect, then `world_frame` JSON updates whenever `world.tick` advances (with automatic client HTTP Live Sync fallback when running on serverless endpoints).

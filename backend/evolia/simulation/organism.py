@@ -8,6 +8,7 @@ import numpy as np
 
 from ..emotions.affect import AffectiveState
 from ..genetics.genome import Genome
+from ..intelligence.benchmarks import compute_organism_benchmarks
 from ..intelligence.brain import EvoliaBrain
 from ..intelligence.memory import OrganismMemory
 from ..social.interactions import CommunicationSystem
@@ -86,6 +87,12 @@ class Organism:
     forced_action: Optional[str] = None
     lifecycle_stage: str = "birth"
     lifetime_events: List[Dict[str, Any]] = field(default_factory=list)
+    visited_biomes: set = field(default_factory=set)
+    mpc_steps: int = 0
+    mean_world_model_error: float = 0.35
+    last_hazard_pressure: float = 0.0
+    rnd_novelty_last: float = 0.0
+    benchmarks: Dict[str, Any] = field(default_factory=dict)
 
     def update_lifecycle_stage(self) -> None:
         if not self.alive:
@@ -103,22 +110,14 @@ class Organism:
 
     def compute_metrics(self) -> None:
         """
-        Compute composite intelligence benchmark & calculated fitness strictly from
-        measured behavioral outcomes (learning delta, memory richness, innovation, survival).
+        Compute the 12-axis independent benchmark suite and calculated fitness strictly from
+        measured behavioral outcomes, preserving separation between inheritance, learning, reward, and reproduction.
         """
-        b_avg_r = max(0.0, min(1.0, (self.brain.avg_reward + 0.5) / 2.0))
-        mem_richness = min(
-            1.0,
-            (len(self.memory.episodic) + len(self.memory.spatial) + len(self.memory.semantic))
-            / max(10.0, float(self.memory.capacity * 2.0)),
-        )
-        skill_avg = sum(self.skills.values()) / max(1, len(self.skills))
-        innov = min(1.0, 0.25 * self.inventions_created + 0.1 * self.structures_built + 0.15 * self.social_transmissions)
-        learn_progress = min(1.0, self.brain.learning_updates / 25.0)
-        self.intelligence_score = round(
-            float(0.28 * b_avg_r + 0.22 * mem_richness + 0.20 * skill_avg + 0.15 * learn_progress + 0.15 * innov),
-            4,
-        )
+        if not hasattr(self, "visited_biomes") or self.visited_biomes is None:
+            self.visited_biomes = set()
+        bench = compute_organism_benchmarks(self)
+        self.benchmarks = bench
+        self.intelligence_score = bench["composite_index"]
 
         # Calculated fitness (kept distinct from actual offspring_count!)
         survival_term = min(1.0, self.age / 250.0)
@@ -271,7 +270,9 @@ class Organism:
             },
             "brain": self.brain.architecture_summary(),
             "brain_weights_preview": self.brain.export_weights_preview(),
+            "benchmarks": getattr(self, "benchmarks", None) or compute_organism_benchmarks(self),
             "emotions": self.emotions.to_dict(),
+            "affective_framing": self.emotions.metadata_disclaimer(),
             "emotions_history": list(self.emotions.history),
             "memory": self.memory.summarize(),
             "inventory": {k: round(v, 2) for k, v in self.inventory.items()},
