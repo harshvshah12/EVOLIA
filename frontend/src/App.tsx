@@ -461,7 +461,7 @@ export function App() {
                 />
 
                 {/* Top-left floating scientific telemetry HUD */}
-                <div className="pointer-events-none absolute top-3 left-3 bg-[#111318]/90 border border-[#2A2F3A] rounded-lg px-3.5 py-2.5 text-xs font-mono-num space-y-1">
+                <div className="pointer-events-none absolute top-12 left-3 bg-[#111318]/90 border border-[#2A2F3A] rounded-lg px-3.5 py-2.5 text-xs font-mono-num space-y-1">
                   <div className="text-cyan-300 font-semibold">
                     {climate?.season_name || 'Spring'} · Temp {((climate?.global_temp ?? 0.5) * 35).toFixed(1)}°C · Rain {((climate?.rainfall ?? 0.4) * 100).toFixed(0)}%
                   </div>

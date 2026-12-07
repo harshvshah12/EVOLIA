@@ -326,8 +326,8 @@ const CloudLayerMaterial = shaderMaterial(
       vec3 q = vObjPos;
       q.xz = rot * q.xz;
       float c = fbm(q * 3.8 + vec3(0.0, uTime * 0.008, 0.0));
-      float threshold = mix(0.66, 0.46, clamp(uDensity, 0.1, 0.95));
-      float alpha = smoothstep(threshold, threshold + 0.18, c) * 0.55;
+      float threshold = mix(0.70, 0.54, clamp(uDensity, 0.1, 0.95));
+      float alpha = smoothstep(threshold, threshold + 0.18, c) * 0.28;
       if (alpha < 0.015) discard;
       float day = smoothstep(-0.2, 0.35, dot(vWorldNormal, uSunDir));
       vec3 col = mix(vec3(0.10, 0.14, 0.22), vec3(0.95, 0.97, 1.0), day);
@@ -618,7 +618,7 @@ diffuseColor.rgb *= (1.0 + micro * 0.24);`
 
   return (
     <group>
-      <mesh geometry={landGeom} material={landMaterial} receiveShadow castShadow onClick={handleClick} />
+      <mesh geometry={landGeom} material={landMaterial} receiveShadow onClick={handleClick} />
       <mesh geometry={oceanGeom} onClick={handleClick}>
         {/* @ts-ignore custom R3F extended material */}
         <planetOceanMaterial ref={oceanMatRef} transparent />
@@ -887,12 +887,13 @@ const CreatureAgent: React.FC<{
   organism: CompactOrganism;
   terrain: TerrainPayload;
   selected: boolean;
+  hideTag: boolean;
   glbs: Record<number, any>;
   boatGltf: any;
   onSelect: (id: string) => void;
   onFocus: (id: string, worldPos: THREE.Vector3) => void;
   livePosRegistry: React.MutableRefObject<Map<string, THREE.Vector3>>;
-}> = React.memo(({ organism, terrain, selected, glbs, boatGltf, onSelect, onFocus, livePosRegistry }) => {
+}> = React.memo(({ organism, terrain, selected, hideTag, glbs, boatGltf, onSelect, onFocus, livePosRegistry }) => {
   const rootRef = useRef<THREE.Group>(null!);
   const bodyRef = useRef<THREE.Group>(null!);
   const boatRef = useRef<THREE.Group>(null!);
@@ -1088,21 +1089,21 @@ const CreatureAgent: React.FC<{
         )}
       </group>
 
-      {(selected || actionColor) && (
+      {(selected || (!hideTag && actionColor)) && (
         <mesh position={[0, 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[selected ? 0.52 : 0.36, selected ? 0.66 : 0.44, 24]} />
+          <ringGeometry args={[selected ? 0.46 : 0.36, selected ? 0.54 : 0.41, 24]} />
           <meshBasicMaterial
             color={selected ? '#06B6D4' : actionColor}
             transparent
-            opacity={selected ? 0.92 : 0.52}
+            opacity={selected ? 0.65 : 0.24}
             side={THREE.DoubleSide}
           />
         </mesh>
       )}
 
-      {selected && (
-        <Html position={[0, 1.85, 0]} center distanceFactor={14} zIndexRange={[10, 0]}>
-          <div className="px-2.5 py-1.5 rounded bg-[#0E1117]/95 border border-cyan-400/60 text-[10px] font-mono-num max-w-[230px] text-slate-100 shadow-lg select-none pointer-events-none">
+      {selected && !hideTag && (
+        <Html position={[0, 2.35, 0]} center distanceFactor={15} zIndexRange={[10, 0]}>
+          <div className="px-2 py-1 rounded bg-[#0E1117]/90 border border-cyan-400/50 text-[10px] font-mono-num max-w-[200px] text-slate-100 shadow-lg select-none pointer-events-none">
             <div className="whitespace-nowrap">
               <span className="text-cyan-300 font-semibold">{organism.id}</span>
               <span className="text-slate-400"> · {organism.evo_stage_label || `Stage ${stage}`}</span>
@@ -1111,7 +1112,7 @@ const CreatureAgent: React.FC<{
               {organism.sailing ? 'sailing_vessel' : organism.action} {organism.carried_item ? `[${organism.carried_item}]` : ''} · E:{Math.round(organism.energy)}
             </div>
             {organism.thought && (
-              <div className="text-[9.5px] text-slate-300 font-sans mt-0.5 leading-tight whitespace-normal">
+              <div className="text-[9px] text-slate-300 font-sans mt-0.5 leading-tight whitespace-normal">
                 “{organism.thought}”
               </div>
             )}
@@ -1126,10 +1127,11 @@ const OrganismsLayer: React.FC<{
   organisms: CompactOrganism[];
   terrain: TerrainPayload;
   selectedId: string | null;
+  followMode: boolean;
   onSelectOrganism: (id: string) => void;
   onFocusPosition: (id: string, pos: THREE.Vector3) => void;
   livePosRegistry: React.MutableRefObject<Map<string, THREE.Vector3>>;
-}> = ({ organisms, terrain, selectedId, onSelectOrganism, onFocusPosition, livePosRegistry }) => {
+}> = ({ organisms, terrain, selectedId, followMode, onSelectOrganism, onFocusPosition, livePosRegistry }) => {
   const s0 = useGLTF('/models/evo_stage_0.glb');
   const s1 = useGLTF('/models/evo_stage_1.glb');
   const s2 = useGLTF('/models/evo_stage_2.glb');
@@ -1139,14 +1141,24 @@ const OrganismsLayer: React.FC<{
 
   const glbs = useMemo(() => ({ 0: s0, 1: s1, 2: s2, 3: s3, 4: s4 }), [s0, s1, s2, s3, s4]);
 
+  const displayedOrganisms = useMemo(() => {
+    const capped = organisms.slice(0, 95);
+    if (selectedId && !capped.some((o) => o.id === selectedId)) {
+      const sel = organisms.find((o) => o.id === selectedId);
+      if (sel) capped.push(sel);
+    }
+    return capped;
+  }, [organisms, selectedId]);
+
   return (
     <group>
-      {organisms.slice(0, 180).map((o) => (
+      {displayedOrganisms.map((o) => (
         <CreatureAgent
           key={o.id}
           organism={o}
           terrain={terrain}
           selected={o.id === selectedId}
+          hideTag={followMode && o.id === selectedId}
           glbs={glbs}
           boatGltf={boat}
           onSelect={onSelectOrganism}
@@ -1194,13 +1206,10 @@ const StructureInstance3D: React.FC<{
     <group position={pos} quaternion={quat} scale={[scale, scale, scale]}>
       <primitive object={cloned} />
       {isNightSide && (isTemple || hasRoof) && (
-        <pointLight
-          position={[0, 0.75, 0]}
-          color={isTemple ? '#FDBA74' : '#FB923C'}
-          intensity={isTemple ? 3.2 : 1.4}
-          distance={4.8}
-          decay={2}
-        />
+        <mesh position={[0, isTemple ? 0.95 : 0.35, 0]}>
+          <sphereGeometry args={[isTemple ? 0.22 : 0.14, 8, 8]} />
+          <meshBasicMaterial color={isTemple ? '#FDE047' : '#FB923C'} transparent opacity={0.85} />
+        </mesh>
       )}
     </group>
   );
@@ -1241,7 +1250,6 @@ const WrathVfxItem: React.FC<{
   const projRef = useRef<THREE.Mesh>(null!);
   const ringRef = useRef<THREE.Mesh>(null!);
   const domeRef = useRef<THREE.Mesh>(null!);
-  const lightRef = useRef<THREE.PointLight>(null!);
   const ageRef = useRef(0);
   const shookRef = useRef(false);
 
@@ -1282,7 +1290,6 @@ const WrathVfxItem: React.FC<{
           domeRef.current.visible = true;
           domeRef.current.scale.setScalar(0.5 + bt * Math.min(4.5, vfx.radius * 0.42));
           (domeRef.current.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.75 * (1 - bt));
-          if (lightRef.current) lightRef.current.intensity = Math.max(0, 12.0 * (1 - bt));
         } else {
           ringRef.current.visible = false;
           domeRef.current.visible = false;
@@ -1304,9 +1311,6 @@ const WrathVfxItem: React.FC<{
         ringRef.current.scale.set(s, s, 1);
         (ringRef.current.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.95 * (1 - bt));
       }
-      if (lightRef.current) {
-        lightRef.current.intensity = t < 0.7 ? 14.0 * (Math.sin(t * 50) > 0 ? 1 : 0.2) : 0;
-      }
     } else if (vfx.kind === 'boon_aura') {
       const bt = Math.min(1, t / 2.6);
       if (ringRef.current) {
@@ -1320,7 +1324,6 @@ const WrathVfxItem: React.FC<{
         domeRef.current.scale.set(sc, 1.5, sc);
         (domeRef.current.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.55 * (1 - bt));
       }
-      if (lightRef.current) lightRef.current.intensity = Math.max(0, 6.0 * (1 - bt));
     } else {
       if (vfx.kind === 'earthquake' && !shookRef.current) {
         shookRef.current = true;
@@ -1340,7 +1343,6 @@ const WrathVfxItem: React.FC<{
         domeRef.current.scale.set(ds, vfx.kind === 'inferno' ? ds * 1.9 : ds * 0.65, ds);
         (domeRef.current.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.58 * (1 - bt));
       }
-      if (lightRef.current) lightRef.current.intensity = Math.max(0, 6.0 * (1 - bt));
     }
   });
 
@@ -1359,7 +1361,6 @@ const WrathVfxItem: React.FC<{
 
   return (
     <group position={pos} quaternion={quat}>
-      <pointLight ref={lightRef} position={[0, 2.5, 0]} color={col} intensity={4.0} distance={14} decay={2} />
       {(vfx.kind === 'meteor_strike' || vfx.kind === 'lightning_bolt' || vfx.kind === 'smite') && (
         <mesh ref={projRef} position={[0, 9, 0]}>
           {vfx.kind === 'meteor_strike' ? <dodecahedronGeometry args={[0.85, 1]} /> : <cylinderGeometry args={[0.14, 0.34, 18, 6]} />}
@@ -1520,14 +1521,14 @@ const CameraRig: React.FC<{
         const swayX = Math.sin(clock.elapsedTime * 1.1) * 0.14;
         const swayY = Math.cos(clock.elapsedTime * 0.85) * 0.09;
 
-        desiredTarget.current.copy(orgPos).addScaledVector(tmpNormal.current, 0.55);
+        desiredTarget.current.copy(orgPos).addScaledVector(tmpNormal.current, 0.65);
         desiredCam.current
           .copy(orgPos)
-          .addScaledVector(tmpNormal.current, 2.2 + swayY)
-          .addScaledVector(tmpTangent.current, 4.4 + swayX);
+          .addScaledVector(tmpNormal.current, 1.85 + swayY)
+          .addScaledVector(tmpTangent.current, 3.25 + swayX);
 
-        camera.position.lerp(desiredCam.current, 0.10);
-        ctrl.target.lerp(desiredTarget.current, 0.14);
+        camera.position.lerp(desiredCam.current, 0.14);
+        ctrl.target.lerp(desiredTarget.current, 0.18);
         ctrl.update();
       }
     } else if (animatingRef.current) {
@@ -1602,10 +1603,17 @@ export const WorldCanvas25D: React.FC<WorldCanvas25DProps> = ({
   const [clickFocus, setClickFocus] = useState<{ x: number; y: number; seq: number } | null>(null);
   const [followCam, setFollowCam] = useState(false);
   const [docHud, setDocHud] = useState(true);
-  const [sunAngle, setSunAngle] = useState(0.75);
+  const [sunAngle, setSunAngle] = useState(1.45);
   const [autoSun, setAutoSun] = useState(true);
+  const [followOrgId, setFollowOrgId] = useState<string | null>(null);
 
   const activeFocus = clickFocus && (!focusTriggerPos || clickFocus.seq > focusTriggerPos.seq) ? clickFocus : focusTriggerPos || null;
+
+  useEffect(() => {
+    if (selectedOrganismId) {
+      setFollowOrgId(selectedOrganismId);
+    }
+  }, [selectedOrganismId]);
 
   useEffect(() => {
     if (!autoSun) return;
@@ -1615,20 +1623,14 @@ export const WorldCanvas25D: React.FC<WorldCanvas25DProps> = ({
     return () => clearInterval(id);
   }, [autoSun]);
 
-  useEffect(() => {
-    if (!selectedOrganismId && followCam) {
-      setFollowCam(false);
-    }
-  }, [selectedOrganismId, followCam]);
-
   const sunDir = useMemo(
-    () => new THREE.Vector3(Math.cos(sunAngle), 0.34, Math.sin(sunAngle)).normalize(),
+    () => new THREE.Vector3(Math.cos(sunAngle), 0.42, Math.sin(sunAngle)).normalize(),
     [sunAngle]
   );
 
   const activeFollowedOrg = useMemo(
-    () => organisms.find((o) => o.id === selectedOrganismId) || null,
-    [organisms, selectedOrganismId]
+    () => organisms.find((o) => o.id === (followOrgId || selectedOrganismId)) || null,
+    [organisms, followOrgId, selectedOrganismId]
   );
 
   if (!terrain) {
@@ -1654,15 +1656,15 @@ export const WorldCanvas25D: React.FC<WorldCanvas25DProps> = ({
         className="h-full w-full block"
       >
         <color attach="background" args={['#05070B']} />
-        <ambientLight intensity={0.28} />
-        <hemisphereLight args={['#7DD3FC', '#1E293B', 0.38]} />
+        <ambientLight intensity={0.48} />
+        <hemisphereLight args={['#BAE6FD', '#1E293B', 0.58]} />
         <directionalLight
           position={[sunDir.x * 70, sunDir.y * 70, sunDir.z * 70]}
-          intensity={1.75}
-          color={climate?.season_name === 'Autumn' ? '#FDE68A' : '#FFF7ED'}
+          intensity={2.05}
+          color={climate?.season_name === 'Autumn' ? '#FEF3C7' : '#FFFBF5'}
           castShadow
         />
-        <directionalLight position={[-sunDir.x * 50, -15, -sunDir.z * 50]} intensity={0.22} color="#1E3A8A" />
+        <directionalLight position={[-sunDir.x * 50, -15, -sunDir.z * 50]} intensity={0.34} color="#38BDF8" />
 
         <AdaptiveDpr pixelated />
         <PlanetaryAtmosphere climate={climate} sunDir={sunDir} />
@@ -1676,10 +1678,12 @@ export const WorldCanvas25D: React.FC<WorldCanvas25DProps> = ({
             organisms={organisms}
             terrain={terrain}
             selectedId={selectedOrganismId}
+            followMode={followCam}
             onSelectOrganism={onSelectOrganism}
             onFocusPosition={(id, _v) => {
               const target = organisms.find((o) => o.id === id);
               if (target) {
+                setFollowOrgId(id);
                 setClickFocus({ x: target.x, y: target.y, seq: Date.now() });
                 setFollowCam(true);
               }
@@ -1714,7 +1718,7 @@ export const WorldCanvas25D: React.FC<WorldCanvas25DProps> = ({
         />
         <CameraRig
           focusRequest={activeFocus}
-          followOrganismId={selectedOrganismId}
+          followOrganismId={followOrgId || selectedOrganismId}
           followMode={followCam}
           livePosRegistry={livePosRegistry}
           terrain={terrain}
@@ -1766,12 +1770,15 @@ export const WorldCanvas25D: React.FC<WorldCanvas25DProps> = ({
 
         <button
           onClick={() => {
-            if (!selectedOrganismId && organisms[0]) {
-              onSelectOrganism(organisms[0].id);
+            let tid = followOrgId || selectedOrganismId;
+            if (!tid && organisms[0]) {
+              tid = organisms[0].id;
+              setFollowOrgId(tid);
+              onSelectOrganism(tid);
             }
             setFollowCam((v) => !v);
           }}
-          disabled={!selectedOrganismId && organisms.length === 0}
+          disabled={!followOrgId && !selectedOrganismId && organisms.length === 0}
           className={`px-2 py-1 rounded flex items-center gap-1 transition-colors ${
             followCam ? 'bg-rose-500 text-white font-semibold' : 'text-slate-300 hover:bg-[#1E2430]'
           } disabled:opacity-40`}
