@@ -152,7 +152,67 @@ export const OrganismInspectorDrawer: React.FC<Props> = ({
                     </span>
                   </div>
                   <EmotionRadar8 emotions={profile.emotions} size={220} />
+                  {profile.vad && (
+                    <div className="grid grid-cols-3 gap-2 mt-2 text-xs font-mono-num">
+                      <div className="px-2 py-1 rounded bg-[#14171D] border border-[#262B35]">
+                        <span className="text-slate-400">Valence </span>
+                        <span className="text-cyan-300">{profile.vad.valence.toFixed(2)}</span>
+                      </div>
+                      <div className="px-2 py-1 rounded bg-[#14171D] border border-[#262B35]">
+                        <span className="text-slate-400">Arousal </span>
+                        <span className="text-amber-300">{profile.vad.arousal.toFixed(2)}</span>
+                      </div>
+                      <div className="px-2 py-1 rounded bg-[#14171D] border border-[#262B35]">
+                        <span className="text-slate-400">Dominance </span>
+                        <span className="text-teal-300">{profile.vad.dominance.toFixed(2)}</span>
+                      </div>
+                    </div>
+                  )}
                 </div>
+
+                {(profile.self_model || profile.metacognition) && (
+                  <div className="p-4 rounded-lg bg-[#1B1F27] border border-[#2A2F3A] space-y-2.5">
+                    <h3 className="text-xs uppercase tracking-wider text-slate-400 font-medium">
+                      Self-Modeling &amp; Metacognition
+                    </h3>
+                    {profile.self_model && (
+                      <div className="space-y-1.5 text-xs font-mono-num">
+                        <div className="flex justify-between text-slate-300">
+                          <span>Mode: {profile.self_model.mode}</span>
+                          <span className="text-cyan-300">
+                            E_self={profile.self_model.self_error.toFixed(3)} · {profile.self_model.bias_label}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div className="p-2 rounded bg-[#14171D] border border-[#262B35]">
+                            <div className="text-slate-400">Actual Energy</div>
+                            <div className="text-slate-100">{(profile.self_model.actual_state.energy * 100).toFixed(1)}%</div>
+                          </div>
+                          <div className="p-2 rounded bg-[#14171D] border border-[#262B35]">
+                            <div className="text-slate-400">Perceived Energy</div>
+                            <div className="text-amber-300">{(profile.self_model.perceived_state.energy * 100).toFixed(1)}%</div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                    {profile.metacognition && (
+                      <div className="grid grid-cols-3 gap-2 text-xs font-mono-num pt-1">
+                        <div className="p-2 rounded bg-[#14171D] border border-[#262B35]">
+                          <div className="text-slate-400">Conf</div>
+                          <div className="text-slate-100">{profile.metacognition.last_confidence.toFixed(2)}</div>
+                        </div>
+                        <div className="p-2 rounded bg-[#14171D] border border-[#262B35]">
+                          <div className="text-slate-400">Brier</div>
+                          <div className="text-cyan-300">{profile.metacognition.brier_score.toFixed(3)}</div>
+                        </div>
+                        <div className="p-2 rounded bg-[#14171D] border border-[#262B35]">
+                          <div className="text-slate-400">ECE</div>
+                          <div className="text-teal-300">{profile.metacognition.ece.toFixed(3)}</div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="p-4 rounded-lg bg-[#1B1F27] border border-[#2A2F3A]">
                   <h3 className="text-xs uppercase tracking-wider text-slate-400 font-medium mb-2.5">

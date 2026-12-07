@@ -23,7 +23,7 @@ EMOTION_KEYS = (
 
 @dataclass
 class AffectiveState:
-    """8 numerical affective dimensions in [0, 1] modulating exploration, risk, sociality, and memory."""
+    """8 discrete + 3 continuous VAD affective dimensions modulating exploration, risk, sociality, and memory."""
 
     fear: float = 0.12
     curiosity: float = 0.50
@@ -33,6 +33,10 @@ class AffectiveState:
     loneliness: float = 0.20
     stress: float = 0.15
     excitement: float = 0.30
+    valence: float = 0.15       # [-1, +1] affective valence
+    arousal: float = 0.32       # [0, 1] activation level
+    dominance: float = 0.55     # [0, 1] perceived environmental control
+    enabled: bool = True
     history: Deque[Dict[str, float]] = field(default_factory=lambda: deque(maxlen=40))
 
     def update(
@@ -48,7 +52,14 @@ class AffectiveState:
         attachment_gene: float,
         discovered_novelty: bool = False,
         curiosity_surprise: float = 0.0,
+        neighbor_valence: float = 0.0,
+        contagion_strength: float = 0.0,
     ) -> None:
+        if not self.enabled:
+            self.valence = 0.0
+            self.arousal = 0.25
+            self.dominance = 0.50
+            return
         # Homeostatic decay toward baseline + event impulses
         self.fear = float(
             np.clip(
@@ -100,21 +111,55 @@ class AffectiveState:
             )
         )
 
+        # Continuous VAD trajectories (Valence [-1, 1], Arousal [0, 1], Dominance [0, 1])
+        target_valence = (
+            0.55 * self.satisfaction
+            + 0.30 * self.attachment
+            + 0.25 * self.curiosity
+            - 0.65 * self.fear
+            - 0.55 * self.stress
+            - 0.50 * self.frustration
+        )
+        if contagion_strength > 0.0:
+            target_valence = (1.0 - contagion_strength) * target_valence + contagion_strength * neighbor_valence
+        self.valence = float(np.clip(self.valence * 0.72 + 0.28 * target_valence, -1.0, 1.0))
+
+        target_arousal = 0.38 * self.fear + 0.34 * self.excitement + 0.28 * self.stress + 0.20 * hazard_pressure
+        self.arousal = float(np.clip(self.arousal * 0.75 + 0.25 * target_arousal, 0.0, 1.0))
+
+        target_dominance = (
+            0.35 * energy_ratio
+            + 0.30 * health_ratio
+            + 0.15 * min(1.0, nearby_allies * 0.33)
+            - 0.40 * hazard_pressure
+            - 0.25 * self.fear
+        )
+        self.dominance = float(np.clip(self.dominance * 0.78 + 0.22 * target_dominance, 0.0, 1.0))
+
         if tick % 5 == 0:
             snap = self.to_dict()
+            snap["valence"] = round(self.valence, 3)
+            snap["arousal"] = round(self.arousal, 3)
+            snap["dominance"] = round(self.dominance, 3)
             snap["tick"] = tick
             self.history.append(snap)
 
     def exploration_modifier(self) -> float:
         """Curiosity and excitement lift exploration; fear and stress suppress risk-taking."""
+        if not self.enabled:
+            return 0.08
         return float(np.clip(0.04 + 0.18 * self.curiosity + 0.08 * self.excitement - 0.10 * self.fear, 0.02, 0.35))
 
     def memory_importance_boost(self) -> float:
+        if not self.enabled:
+            return 0.20
         return float(0.15 + 0.35 * max(self.fear, self.excitement, self.frustration, self.satisfaction))
 
     def action_bias_vector(self) -> np.ndarray:
         """Affective bias added to neural policy logits (matches ACTIONS indices 0..18)."""
         bias = np.zeros(19, dtype=np.float32)
+        if not self.enabled:
+            return bias
         bias[0] += 0.35 * self.stress         # move_forage
         bias[1] += 0.55 * self.curiosity      # explore
         bias[6] += 0.85 * self.fear           # hide
@@ -138,6 +183,14 @@ class AffectiveState:
     def to_dict(self) -> Dict[str, Any]:
         out: Dict[str, Any] = {k: round(float(getattr(self, k)), 3) for k in EMOTION_KEYS}
         return out
+
+    def vad_dict(self) -> Dict[str, float]:
+        return {
+            "valence": round(float(self.valence), 4),
+            "arousal": round(float(self.arousal), 4),
+            "dominance": round(float(self.dominance), 4),
+            "enabled": bool(self.enabled),
+        }
 
     def metadata_disclaimer(self) -> str:
         return NON_CONSCIOUS_CONTROL_LABEL

@@ -11,6 +11,8 @@ from ..genetics.genome import Genome
 from ..intelligence.benchmarks import compute_organism_benchmarks
 from ..intelligence.brain import EvoliaBrain
 from ..intelligence.memory import OrganismMemory
+from ..intelligence.metacognition import MetacognitionState
+from ..intelligence.self_model import SelfModelState
 from ..social.interactions import CommunicationSystem
 
 
@@ -29,6 +31,8 @@ class Organism:
     memory: OrganismMemory
     emotions: AffectiveState
     lexicon: np.ndarray
+    self_model: SelfModelState = field(default_factory=SelfModelState)
+    metacognition: MetacognitionState = field(default_factory=MetacognitionState)
 
     energy: float = 65.0
     max_energy: float = 100.0
@@ -224,6 +228,9 @@ class Organism:
             "carried_qty": round(carried_qty, 2),
             "has_vessel": bool(getattr(self, "has_vessel", False)),
             "sailing": bool(getattr(self, "is_sailing", False)),
+            "self_error": round(self.self_model.last_self_error, 3) if hasattr(self, "self_model") else 0.0,
+            "confidence": round(self.metacognition.last_confidence, 3) if hasattr(self, "metacognition") else 0.5,
+            "valence": round(getattr(self.emotions, "valence", 0.0), 3),
         }
 
     def to_full_profile(self, species_name: str, species_color: str) -> Dict[str, Any]:
@@ -276,6 +283,9 @@ class Organism:
             "brain_weights_preview": self.brain.export_weights_preview(),
             "benchmarks": getattr(self, "benchmarks", None) or compute_organism_benchmarks(self),
             "emotions": self.emotions.to_dict(),
+            "vad": self.emotions.vad_dict() if hasattr(self.emotions, "vad_dict") else {"valence": 0.0, "arousal": 0.3, "dominance": 0.5},
+            "self_model": self.self_model.to_dict() if hasattr(self, "self_model") else None,
+            "metacognition": self.metacognition.to_dict() if hasattr(self, "metacognition") else None,
             "affective_framing": self.emotions.metadata_disclaimer(),
             "emotions_history": list(self.emotions.history),
             "memory": self.memory.summarize(),

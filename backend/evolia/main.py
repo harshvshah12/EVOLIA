@@ -8,14 +8,27 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .ai.gemini_console import GeminiObservationService
+from .analytics.discovery import compute_cross_experiment_analyses, run_discovery_engine
+from .analytics.statistics import analyze_experiment_runs
 from .config import CONFIG
 from .db.database import DatabaseManager
+from .experiments import EXPERIMENT_RUNNER, get_experiment_spec, list_experiment_specs
 from .intelligence.benchmarks import summarize_population_benchmarks
 from .intelligence.governance import build_intelligence_overview
+from .reporting.explainability import build_five_layer_explainability
+from .reporting.export_engine import (
+    export_paper_docx,
+    export_paper_json,
+    export_paper_markdown,
+    export_paper_pdf,
+    export_runs_csv,
+)
+from .reporting.paper_generator import generate_research_paper
 from .simulation.experiments import EXPERIMENT_PRESETS, run_controlled_experiment
 from .simulation.god_mode import GeminiGodCommandService, build_god_mode_actions
 from .simulation.manager import SimulationManager
@@ -517,6 +530,232 @@ async def god_mode_command(req: GodModeCommandRequest) -> Dict[str, Any]:
         frame["resource_items"] = world.env.visual_resource_items()
     res["frame"] = frame
     return res
+
+
+# ---------- PRD v1.0 Research Observatory, Discovery & Scientific Papers ----------
+
+class ObservatoryBatchRequest(BaseModel):
+    experiment_key: str
+    seeds: List[int] = Field(default_factory=lambda: [101, 202, 303])
+    ticks: int = Field(default=60, ge=20, le=400)
+    initial_population: int = Field(default=36, ge=16, le=100)
+    custom_groups: Optional[List[Dict[str, Any]]] = None
+
+
+class PaperGenerateRequest(BaseModel):
+    selected_experiments: Optional[List[str]] = None
+    selected_run_ids: Optional[List[str]] = None
+    title: Optional[str] = None
+
+
+class PaperSectionUpdateRequest(BaseModel):
+    section_id: str
+    content: str
+
+
+@app.get("/api/observatory/experiments")
+def list_observatory_experiments() -> Dict[str, Any]:
+    specs = list_experiment_specs()
+    runs = db.list_research_runs(limit=300)
+    runs_by_exp: Dict[str, List[Dict[str, Any]]] = {}
+    for r in runs:
+        runs_by_exp.setdefault(r["experiment_key"], []).append(r)
+
+    enriched = []
+    for sp in specs:
+        exp_runs = runs_by_exp.get(sp["key"], [])
+        completed_runs = [r for r in exp_runs if r["status"] == "completed"]
+        active_runs = [r for r in exp_runs if r["status"] in ("queued", "running")]
+        enriched.append(
+            {
+                **sp,
+                "total_runs": len(exp_runs),
+                "completed_runs": len(completed_runs),
+                "active_runs": len(active_runs),
+                "latest_run_at": exp_runs[0]["started_at"] if exp_runs else None,
+            }
+        )
+    return {"experiments": enriched, "total_completed_runs": sum(e["completed_runs"] for e in enriched)}
+
+
+@app.get("/api/observatory/experiments/{experiment_key}")
+def get_observatory_experiment_detail(experiment_key: str) -> Dict[str, Any]:
+    spec = get_experiment_spec(experiment_key)
+    if spec is None:
+        raise HTTPException(status_code=404, detail="Experiment not found")
+    runs = db.list_research_runs(experiment_key=experiment_key, limit=120)
+    completed = [db.get_run_detail(r["run_id"]) or r for r in runs if r["status"] == "completed"]
+    analysis = analyze_experiment_runs(spec, completed)
+    explainability = build_five_layer_explainability(spec, analysis, completed)
+
+    # Aggregate latest organism self-model & metacognition snapshots across latest completed run
+    org_snapshots: List[Dict[str, Any]] = []
+    reliability_bins: List[Dict[str, Any]] = []
+    for cr in completed[:3]:
+        snaps = cr.get("organism_snapshots", [])
+        if snaps:
+            org_snapshots.extend(snaps)
+        rb = (cr.get("summary") or {}).get("reliability_bins", [])
+        if rb and not reliability_bins:
+            reliability_bins = rb
+
+    return {
+        "spec": spec,
+        "runs": runs,
+        "analysis": analysis,
+        "explainability": explainability,
+        "organism_snapshots": org_snapshots[:120],
+        "reliability_bins": reliability_bins,
+    }
+
+
+@app.post("/api/observatory/experiments/run")
+def start_observatory_batch(req: ObservatoryBatchRequest) -> Dict[str, Any]:
+    try:
+        return EXPERIMENT_RUNNER.start_batch(
+            db=db,
+            experiment_key=req.experiment_key,
+            seeds=req.seeds,
+            ticks=req.ticks,
+            initial_population=req.initial_population,
+            custom_groups=req.custom_groups,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/observatory/batches/{batch_id}")
+def get_observatory_batch_status(batch_id: str) -> Dict[str, Any]:
+    st = EXPERIMENT_RUNNER.get_batch_status(batch_id, db)
+    if st is None:
+        raise HTTPException(status_code=404, detail="Batch job not found")
+    return st
+
+
+@app.post("/api/observatory/batches/{batch_id}/cancel")
+def cancel_observatory_batch(batch_id: str) -> Dict[str, Any]:
+    ok = EXPERIMENT_RUNNER.cancel_batch(batch_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Batch job not found")
+    return {"batch_id": batch_id, "status": "cancelled"}
+
+
+@app.get("/api/observatory/runs/{run_id}")
+def get_observatory_run_detail(run_id: str) -> Dict[str, Any]:
+    detail = db.get_run_detail(run_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return detail
+
+
+@app.get("/api/observatory/experiments/{experiment_key}/export/{fmt}")
+def export_experiment_dataset(experiment_key: str, fmt: str) -> Response:
+    spec = get_experiment_spec(experiment_key)
+    if spec is None:
+        raise HTTPException(status_code=404, detail="Experiment not found")
+    runs = db.list_research_runs(experiment_key=experiment_key, limit=200)
+    completed = [r for r in runs if r["status"] == "completed"]
+    if fmt == "csv":
+        data = export_runs_csv(completed)
+        return Response(
+            content=data,
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{experiment_key}_runs.csv"'},
+        )
+    elif fmt == "json":
+        analysis = analyze_experiment_runs(spec, completed)
+        payload = {"spec": spec, "analysis": analysis, "runs": completed}
+        import json as _json
+        return Response(
+            content=_json.dumps(payload, indent=2).encode("utf-8"),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{experiment_key}_dataset.json"'},
+        )
+    raise HTTPException(status_code=400, detail="Supported experiment export formats: csv, json")
+
+
+@app.get("/api/observatory/cross-analysis")
+def get_cross_experiment_analysis() -> Dict[str, Any]:
+    return compute_cross_experiment_analyses(db)
+
+
+@app.get("/api/observatory/discoveries")
+def get_discovery_graph() -> Dict[str, Any]:
+    return run_discovery_engine(db)
+
+
+@app.get("/api/observatory/papers")
+def list_observatory_papers() -> Dict[str, Any]:
+    return {"papers": db.list_research_papers()}
+
+
+@app.post("/api/observatory/papers/generate")
+def create_research_paper(req: PaperGenerateRequest) -> Dict[str, Any]:
+    return generate_research_paper(
+        db=db,
+        selected_experiments=req.selected_experiments,
+        selected_run_ids=req.selected_run_ids,
+        title=req.title,
+    )
+
+
+@app.put("/api/observatory/papers/{paper_id}/sections")
+def update_paper_section(paper_id: str, req: PaperSectionUpdateRequest) -> Dict[str, Any]:
+    paper = db.get_research_paper(paper_id)
+    if paper is None:
+        raise HTTPException(status_code=404, detail="Paper not found")
+    updated = False
+    for sec in paper.get("sections", []):
+        if sec["id"] == req.section_id:
+            sec["content"] = req.content
+            updated = True
+            break
+    if not updated:
+        raise HTTPException(status_code=404, detail="Section not found")
+    db.save_research_paper(paper)
+    return paper
+
+
+@app.get("/api/observatory/papers/{paper_id}/export/{fmt}")
+def export_generated_paper(paper_id: str, fmt: str) -> Response:
+    paper = db.get_research_paper(paper_id)
+    if paper is None:
+        raise HTTPException(status_code=404, detail="Paper not found")
+    all_runs = db.list_research_runs(limit=400)
+    run_set = set(paper.get("selected_runs", []))
+    matched_runs = [r for r in all_runs if r["run_id"] in run_set]
+
+    if fmt == "md":
+        return Response(
+            content=export_paper_markdown(paper),
+            media_type="text/markdown",
+            headers={"Content-Disposition": f'attachment; filename="{paper_id}.md"'},
+        )
+    elif fmt == "pdf":
+        return Response(
+            content=export_paper_pdf(paper),
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{paper_id}.pdf"'},
+        )
+    elif fmt == "docx":
+        return Response(
+            content=export_paper_docx(paper),
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={"Content-Disposition": f'attachment; filename="{paper_id}.docx"'},
+        )
+    elif fmt == "csv":
+        return Response(
+            content=export_runs_csv(matched_runs),
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{paper_id}_runs.csv"'},
+        )
+    elif fmt == "json":
+        return Response(
+            content=export_paper_json(paper, matched_runs),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{paper_id}.json"'},
+        )
+    raise HTTPException(status_code=400, detail="Unsupported export format; use pdf, docx, md, csv, or json")
 
 
 # ---------- Real-Time WebSocket Stream ----------

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Award,
@@ -11,11 +11,14 @@ import {
   Cpu,
   Database,
   Dna,
+  FileText,
   FlaskConical,
+  GitCompare,
   Globe2,
   Hammer,
   HeartHandshake,
   Menu,
+  Microscope,
   Pause,
   Play,
   Settings,
@@ -43,6 +46,16 @@ import {
 } from './components/ObservatoryPanels';
 import { OrganismInspectorDrawer } from './components/OrganismInspectorDrawer';
 import { WorldCanvas25D } from './components/WorldCanvas25D';
+
+const ResearchObservatoryPanel = React.lazy(() =>
+  import('./components/ResearchObservatoryPanel').then((m) => ({ default: m.ResearchObservatoryPanel }))
+);
+const CrossExperimentPanel = React.lazy(() =>
+  import('./components/CrossExperimentPanel').then((m) => ({ default: m.CrossExperimentPanel }))
+);
+const ResearchReportsPanel = React.lazy(() =>
+  import('./components/ResearchReportsPanel').then((m) => ({ default: m.ResearchReportsPanel }))
+);
 import {
   NavSection,
   OrganismProfile,
@@ -66,6 +79,9 @@ const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: React.ComponentTyp
   { id: 'museum', label: 'Invention Museum', icon: Award },
   { id: 'ai', label: 'AI Observation Console', icon: Terminal },
   { id: 'analytics', label: 'Analytics & Experiments', icon: FlaskConical },
+  { id: 'research', label: 'Research Observatory', icon: Microscope },
+  { id: 'cross_analysis', label: 'Cross-Experiment Analysis', icon: GitCompare },
+  { id: 'reports', label: 'Research Reports & Paper', icon: FileText },
   { id: 'timeline', label: 'Historical Timeline', icon: Clock },
   { id: 'guide', label: 'Guide & Outputs', icon: BookOpen },
   { id: 'settings', label: 'Settings', icon: Settings },
@@ -73,6 +89,7 @@ const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: React.ComponentTyp
 
 export function App() {
   const [activeNav, setActiveNav] = useState<NavSection>('explorer');
+  const [reportSeedExp, setReportSeedExp] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
   const [httpSyncActive, setHttpSyncActive] = useState(false);
@@ -746,6 +763,26 @@ export function App() {
             />
           )}
           {activeNav === 'analytics' && <AnalyticsExperimentsPanel history={history} />}
+          {activeNav === 'research' && (
+            <Suspense fallback={<div className="text-xs text-slate-400 p-6 font-mono-num">Loading Research Observatory...</div>}>
+              <ResearchObservatoryPanel
+                onNavigateToReports={(expKey) => {
+                  setReportSeedExp(expKey);
+                  setActiveNav('reports');
+                }}
+              />
+            </Suspense>
+          )}
+          {activeNav === 'cross_analysis' && (
+            <Suspense fallback={<div className="text-xs text-slate-400 p-6 font-mono-num">Loading Cross-Experiment Engine...</div>}>
+              <CrossExperimentPanel />
+            </Suspense>
+          )}
+          {activeNav === 'reports' && (
+            <Suspense fallback={<div className="text-xs text-slate-400 p-6 font-mono-num">Loading Paper Studio...</div>}>
+              <ResearchReportsPanel initialExperimentKey={reportSeedExp} />
+            </Suspense>
+          )}
           {activeNav === 'timeline' && <HistoricalTimelinePanel onRestored={refreshWorld} />}
           {activeNav === 'guide' && (
             <ArchitectureGuidePanel

@@ -357,6 +357,35 @@ export interface OrganismProfile {
     mask_hid: number[][];
   };
   emotions: Record<string, number>;
+  vad?: {
+    valence: number;
+    arousal: number;
+    dominance: number;
+    enabled: boolean;
+  };
+  self_model?: {
+    mode: string;
+    actual_state: Record<string, number>;
+    perceived_state: Record<string, number>;
+    self_error: number;
+    norm_error: number;
+    pred_error: number;
+    uncertainty: number;
+    bias_label: string;
+    error_history: Array<Record<string, number>>;
+  };
+  metacognition?: {
+    mode: string;
+    last_confidence: number;
+    brier_score: number;
+    ece: number;
+    meta_d_prime: number;
+    info_seeking_count: number;
+    overconfident_errors: number;
+    underconfident_misses: number;
+    trials_recorded: number;
+    reliability_bins: Array<Record<string, any>>;
+  };
   emotions_history: Array<Record<string, number>>;
   memory: {
     capacity: number;
@@ -394,6 +423,9 @@ export type NavSection =
   | 'museum'
   | 'ai'
   | 'analytics'
+  | 'research'
+  | 'cross_analysis'
+  | 'reports'
   | 'timeline'
   | 'guide'
   | 'settings';

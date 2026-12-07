@@ -128,6 +128,54 @@ export const evoliaApi = {
         }),
       }
     ),
+
+  // PRD v1.0 Research Observatory, Cross-Experiment Analysis & Paper Generation
+  listObservatoryExperiments: () =>
+    request<{ experiments: any[]; total_completed_runs: number }>('/api/observatory/experiments'),
+
+  getObservatoryExperiment: (key: string) =>
+    request<{
+      spec: any;
+      runs: any[];
+      analysis: any;
+      explainability: any;
+      organism_snapshots: any[];
+      reliability_bins: any[];
+    }>(`/api/observatory/experiments/${key}`),
+
+  startObservatoryBatch: (payload: {
+    experiment_key: string;
+    seeds: number[];
+    ticks: number;
+    initial_population: number;
+    custom_groups?: any[];
+  }) => request<{ batch_id: string; experiment_key: string; status: string; run_ids: string[]; total_runs: number }>('/api/observatory/experiments/run', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  }),
+
+  getObservatoryBatch: (batchId: string) =>
+    request<any>(`/api/observatory/batches/${batchId}`),
+
+  cancelObservatoryBatch: (batchId: string) =>
+    request<{ batch_id: string; status: string }>(`/api/observatory/batches/${batchId}/cancel`, { method: 'POST' }),
+
+  getCrossAnalysis: () => request<{ total_completed_runs: number; experiments_with_data: string[]; comparisons: any[] }>('/api/observatory/cross-analysis'),
+
+  getDiscoveryGraph: () => request<{ findings: any[]; graph: { nodes: any[]; edges: any[] }; summary: Record<string, number> }>('/api/observatory/discoveries'),
+
+  listPapers: () => request<{ papers: any[] }>('/api/observatory/papers'),
+
+  generatePaper: (payload: { selected_experiments?: string[]; selected_run_ids?: string[]; title?: string }) =>
+    request<any>('/api/observatory/papers/generate', { method: 'POST', body: JSON.stringify(payload) }),
+
+  updatePaperSection: (paperId: string, sectionId: string, content: string) =>
+    request<any>(`/api/observatory/papers/${paperId}/sections`, {
+      method: 'PUT',
+      body: JSON.stringify({ section_id: sectionId, content }),
+    }),
+
+  exportUrl: (path: string) => `${API_BASE}${path}`,
 };
 
 export function connectWorldSocket(onMessage: (msg: any) => void, onStatus: (connected: boolean) => void): () => void {

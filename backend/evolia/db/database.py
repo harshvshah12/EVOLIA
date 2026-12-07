@@ -14,22 +14,30 @@ from .models import (
     CommunityMemberRow,
     CommunityRow,
     EventRow,
+    ExperimentEventRow,
+    ExperimentMetricRow,
     ExperimentResultRow,
     ExperimentRow,
+    ExperimentRunRow,
     GenomeRow,
     InventionRow,
     MemoryRow,
     OrganismRow,
+    OrganismStateSnapshotRow,
     RelationshipRow,
+    ResearchFindingRow,
+    ResearchPaperRow,
     SchemaMigration,
     SimulationSessionRow,
     SpeciesRow,
+    StatisticalAnalysisRow,
     StructureRow,
     WorldRow,
     WorldSnapshotRow,
+    utcnow,
 )
 
-SCHEMA_VERSION = "001_initial_16_tables"
+SCHEMA_VERSION = "002_prd_observatory_tables"
 
 
 class DatabaseManager:
@@ -448,3 +456,252 @@ class DatabaseManager:
                     }
                 )
             return out
+
+    # ------------------------------------------------------------------
+    # PRD v1.0 Research Observatory Persistence Helpers
+    # ------------------------------------------------------------------
+
+    def upsert_research_run(
+        self,
+        run_id: str,
+        experiment_key: str,
+        experiment_title: str,
+        group_name: str,
+        seed: int,
+        status: str,
+        progress: float,
+        ticks_total: int,
+        ticks_completed: int,
+        config: Dict[str, Any],
+        summary: Dict[str, Any] | None = None,
+        completed: bool = False,
+    ) -> None:
+        with self.SessionLocal() as db:
+            row = db.get(ExperimentRunRow, run_id)
+            if row is None:
+                row = ExperimentRunRow(
+                    run_id=run_id,
+                    experiment_key=experiment_key,
+                    experiment_title=experiment_title,
+                    group_name=group_name,
+                    seed=seed,
+                    status=status,
+                    progress=progress,
+                    ticks_total=ticks_total,
+                    ticks_completed=ticks_completed,
+                    config_json=json.dumps(config),
+                    summary_json=json.dumps(summary or {}),
+                    completed_at=utcnow() if completed else None,
+                )
+                db.add(row)
+            else:
+                row.status = status
+                row.progress = float(progress)
+                row.ticks_completed = int(ticks_completed)
+                row.summary_json = json.dumps(summary or {})
+                if completed:
+                    row.completed_at = utcnow()
+            db.commit()
+
+    def save_research_metrics_batch(self, rows: List[Dict[str, Any]]) -> None:
+        if not rows:
+            return
+        with self.SessionLocal() as db:
+            for m in rows:
+                db.merge(
+                    ExperimentMetricRow(
+                        metric_id=m["metric_id"],
+                        run_id=m["run_id"],
+                        experiment_key=m["experiment_key"],
+                        group_name=m["group_name"],
+                        tick=int(m["tick"]),
+                        metrics_json=json.dumps(m["metrics"]),
+                    )
+                )
+            db.commit()
+
+    def save_organism_state_snapshots(self, snaps: List[Dict[str, Any]]) -> None:
+        if not snaps:
+            return
+        with self.SessionLocal() as db:
+            for s in snaps:
+                db.merge(
+                    OrganismStateSnapshotRow(
+                        snap_id=s["snap_id"],
+                        run_id=s["run_id"],
+                        organism_id=s["organism_id"],
+                        tick=int(s["tick"]),
+                        actual_state_json=json.dumps(s["actual_state"]),
+                        perceived_state_json=json.dumps(s["perceived_state"]),
+                        emotion_vad_json=json.dumps(s["emotion_vad"]),
+                        metacog_json=json.dumps(s["metacog"]),
+                    )
+                )
+            db.commit()
+
+    def list_research_runs(self, experiment_key: str | None = None, limit: int = 80) -> List[Dict[str, Any]]:
+        with self.SessionLocal() as db:
+            q = db.query(ExperimentRunRow)
+            if experiment_key:
+                q = q.filter(ExperimentRunRow.experiment_key == experiment_key)
+            rows = q.order_by(ExperimentRunRow.started_at.desc()).limit(limit).all()
+            return [
+                {
+                    "run_id": r.run_id,
+                    "experiment_key": r.experiment_key,
+                    "experiment_title": r.experiment_title,
+                    "group_name": r.group_name,
+                    "seed": r.seed,
+                    "status": r.status,
+                    "progress": round(float(r.progress), 3),
+                    "ticks_total": r.ticks_total,
+                    "ticks_completed": r.ticks_completed,
+                    "config": json.loads(r.config_json),
+                    "summary": json.loads(r.summary_json or "{}"),
+                    "started_at": r.started_at.isoformat() if r.started_at else None,
+                    "completed_at": r.completed_at.isoformat() if r.completed_at else None,
+                }
+                for r in rows
+            ]
+
+    def get_run_detail(self, run_id: str) -> Optional[Dict[str, Any]]:
+        with self.SessionLocal() as db:
+            r = db.get(ExperimentRunRow, run_id)
+            if r is None:
+                return None
+            metrics = (
+                db.query(ExperimentMetricRow)
+                .filter(ExperimentMetricRow.run_id == run_id)
+                .order_by(ExperimentMetricRow.tick.asc())
+                .all()
+            )
+            snaps = (
+                db.query(OrganismStateSnapshotRow)
+                .filter(OrganismStateSnapshotRow.run_id == run_id)
+                .order_by(OrganismStateSnapshotRow.tick.asc())
+                .limit(200)
+                .all()
+            )
+            return {
+                "run_id": r.run_id,
+                "experiment_key": r.experiment_key,
+                "experiment_title": r.experiment_title,
+                "group_name": r.group_name,
+                "seed": r.seed,
+                "status": r.status,
+                "progress": round(float(r.progress), 3),
+                "ticks_total": r.ticks_total,
+                "ticks_completed": r.ticks_completed,
+                "config": json.loads(r.config_json),
+                "summary": json.loads(r.summary_json or "{}"),
+                "started_at": r.started_at.isoformat() if r.started_at else None,
+                "completed_at": r.completed_at.isoformat() if r.completed_at else None,
+                "trajectory": [{"tick": m.tick, "group": m.group_name, **json.loads(m.metrics_json)} for m in metrics],
+                "organism_snapshots": [
+                    {
+                        "organism_id": s.organism_id,
+                        "tick": s.tick,
+                        "actual_state": json.loads(s.actual_state_json),
+                        "perceived_state": json.loads(s.perceived_state_json),
+                        "emotion_vad": json.loads(s.emotion_vad_json),
+                        "metacog": json.loads(s.metacog_json),
+                    }
+                    for s in snaps
+                ],
+            }
+
+    def save_research_finding(self, finding: Dict[str, Any]) -> None:
+        with self.SessionLocal() as db:
+            db.merge(
+                ResearchFindingRow(
+                    finding_id=finding["finding_id"],
+                    title=finding["title"],
+                    status=finding["status"],
+                    domain=finding["domain"],
+                    hypothesis=finding["hypothesis"],
+                    effect_size=finding.get("effect_size"),
+                    p_value=finding.get("p_value"),
+                    confidence=finding.get("confidence", "low"),
+                    evidence_runs_json=json.dumps(finding.get("evidence_runs", [])),
+                    source_experiments_json=json.dumps(finding.get("source_experiments", [])),
+                    limitations=finding.get("limitations", ""),
+                )
+            )
+            db.commit()
+
+    def list_research_findings(self) -> List[Dict[str, Any]]:
+        with self.SessionLocal() as db:
+            rows = db.query(ResearchFindingRow).order_by(ResearchFindingRow.created_at.desc()).all()
+            return [
+                {
+                    "finding_id": r.finding_id,
+                    "title": r.title,
+                    "status": r.status,
+                    "domain": r.domain,
+                    "hypothesis": r.hypothesis,
+                    "effect_size": r.effect_size,
+                    "p_value": r.p_value,
+                    "confidence": r.confidence,
+                    "evidence_runs": json.loads(r.evidence_runs_json or "[]"),
+                    "source_experiments": json.loads(r.source_experiments_json or "[]"),
+                    "limitations": r.limitations,
+                    "created_at": r.created_at.isoformat() if r.created_at else None,
+                }
+                for r in rows
+            ]
+
+    def save_research_paper(self, paper: Dict[str, Any]) -> None:
+        with self.SessionLocal() as db:
+            db.merge(
+                ResearchPaperRow(
+                    paper_id=paper["paper_id"],
+                    title=paper["title"],
+                    status=paper.get("status", "draft"),
+                    completeness_score=float(paper.get("completeness_score", 0.0)),
+                    selected_experiments_json=json.dumps(paper.get("selected_experiments", [])),
+                    selected_runs_json=json.dumps(paper.get("selected_runs", [])),
+                    sections_json=json.dumps(paper.get("sections", [])),
+                    quality_checks_json=json.dumps(paper.get("quality_checks", {})),
+                    citations_json=json.dumps(paper.get("citations", [])),
+                )
+            )
+            db.commit()
+
+    def list_research_papers(self) -> List[Dict[str, Any]]:
+        with self.SessionLocal() as db:
+            rows = db.query(ResearchPaperRow).order_by(ResearchPaperRow.updated_at.desc()).all()
+            return [
+                {
+                    "paper_id": r.paper_id,
+                    "title": r.title,
+                    "status": r.status,
+                    "completeness_score": round(float(r.completeness_score), 3),
+                    "selected_experiments": json.loads(r.selected_experiments_json or "[]"),
+                    "selected_runs": json.loads(r.selected_runs_json or "[]"),
+                    "sections": json.loads(r.sections_json or "[]"),
+                    "quality_checks": json.loads(r.quality_checks_json or "{}"),
+                    "citations": json.loads(r.citations_json or "[]"),
+                    "created_at": r.created_at.isoformat() if r.created_at else None,
+                    "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+                }
+                for r in rows
+            ]
+
+    def get_research_paper(self, paper_id: str) -> Optional[Dict[str, Any]]:
+        with self.SessionLocal() as db:
+            r = db.get(ResearchPaperRow, paper_id)
+            if r is None:
+                return None
+            return {
+                "paper_id": r.paper_id,
+                "title": r.title,
+                "status": r.status,
+                "completeness_score": round(float(r.completeness_score), 3),
+                "selected_experiments": json.loads(r.selected_experiments_json or "[]"),
+                "selected_runs": json.loads(r.selected_runs_json or "[]"),
+                "sections": json.loads(r.sections_json or "[]"),
+                "quality_checks": json.loads(r.quality_checks_json or "{}"),
+                "citations": json.loads(r.citations_json or "[]"),
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+                "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+            }

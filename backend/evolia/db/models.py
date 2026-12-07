@@ -256,3 +256,99 @@ class SimulationSessionRow(Base):
     ticks_per_second = Column(Float, default=5.0)
     started_at = Column(DateTime(timezone=True), default=utcnow)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+# ---------------------------------------------------------------------------
+# PRD v1.0 Research Observatory, Statistical Analysis & Scientific Reporting
+# ---------------------------------------------------------------------------
+
+class ExperimentRunRow(Base):
+    __tablename__ = "research_runs"
+    run_id = Column(String(64), primary_key=True)
+    experiment_key = Column(String(64), index=True, nullable=False)
+    experiment_title = Column(String(200), nullable=False)
+    group_name = Column(String(64), nullable=False)
+    seed = Column(Integer, nullable=False)
+    status = Column(String(32), default="queued", index=True)  # queued | running | completed | failed | cancelled
+    progress = Column(Float, default=0.0)
+    ticks_total = Column(Integer, nullable=False)
+    ticks_completed = Column(Integer, default=0)
+    config_json = Column(Text, nullable=False)
+    summary_json = Column(Text, nullable=False, default="{}")
+    started_at = Column(DateTime(timezone=True), default=utcnow)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class ExperimentMetricRow(Base):
+    __tablename__ = "research_metrics"
+    metric_id = Column(String(96), primary_key=True)
+    run_id = Column(String(64), ForeignKey("research_runs.run_id"), index=True, nullable=False)
+    experiment_key = Column(String(64), index=True, nullable=False)
+    group_name = Column(String(64), nullable=False)
+    tick = Column(Integer, index=True, nullable=False)
+    metrics_json = Column(Text, nullable=False)
+
+
+class ExperimentEventRow(Base):
+    __tablename__ = "research_events"
+    event_id = Column(String(64), primary_key=True)
+    run_id = Column(String(64), ForeignKey("research_runs.run_id"), index=True, nullable=False)
+    tick = Column(Integer, nullable=False)
+    event_type = Column(String(64), nullable=False)
+    organism_id = Column(String(64), nullable=True)
+    description = Column(Text, nullable=False)
+    payload_json = Column(Text, nullable=False, default="{}")
+
+
+class OrganismStateSnapshotRow(Base):
+    __tablename__ = "organism_state_snapshots"
+    snap_id = Column(String(96), primary_key=True)
+    run_id = Column(String(64), ForeignKey("research_runs.run_id"), index=True, nullable=False)
+    organism_id = Column(String(64), index=True, nullable=False)
+    tick = Column(Integer, nullable=False)
+    actual_state_json = Column(Text, nullable=False)
+    perceived_state_json = Column(Text, nullable=False)
+    emotion_vad_json = Column(Text, nullable=False)
+    metacog_json = Column(Text, nullable=False)
+
+
+class StatisticalAnalysisRow(Base):
+    __tablename__ = "statistical_analyses"
+    analysis_id = Column(String(64), primary_key=True)
+    experiment_key = Column(String(64), index=True, nullable=False)
+    analysis_type = Column(String(64), nullable=False)
+    comparison_name = Column(String(160), nullable=False)
+    metrics_json = Column(Text, nullable=False)
+    summary_text = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+
+
+class ResearchFindingRow(Base):
+    __tablename__ = "research_findings"
+    finding_id = Column(String(64), primary_key=True)
+    title = Column(String(200), nullable=False)
+    status = Column(String(48), nullable=False)  # Observation | Exploratory finding | Hypothesis | Validated finding | Replicated finding | Inconclusive | Unsupported
+    domain = Column(String(64), nullable=False)
+    hypothesis = Column(Text, nullable=False)
+    effect_size = Column(Float, nullable=True)
+    p_value = Column(Float, nullable=True)
+    confidence = Column(String(32), default="low")
+    evidence_runs_json = Column(Text, nullable=False, default="[]")
+    source_experiments_json = Column(Text, nullable=False, default="[]")
+    limitations = Column(Text, nullable=False, default="")
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+
+
+class ResearchPaperRow(Base):
+    __tablename__ = "research_papers"
+    paper_id = Column(String(64), primary_key=True)
+    title = Column(String(240), nullable=False)
+    status = Column(String(32), default="draft")
+    completeness_score = Column(Float, default=0.0)
+    selected_experiments_json = Column(Text, nullable=False, default="[]")
+    selected_runs_json = Column(Text, nullable=False, default="[]")
+    sections_json = Column(Text, nullable=False, default="[]")
+    quality_checks_json = Column(Text, nullable=False, default="{}")
+    citations_json = Column(Text, nullable=False, default="[]")
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

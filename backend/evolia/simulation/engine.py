@@ -30,6 +30,8 @@ from ..intelligence.benchmarks import summarize_population_benchmarks
 from ..intelligence.brain import ACTIONS, OBS_DIM, EvoliaBrain
 from ..intelligence.governance import MAPElitesArchive, ModelGovernanceRegistry, SpeciesCognitiveHub
 from ..intelligence.memory import OrganismMemory
+from ..intelligence.metacognition import MetacognitionState
+from ..intelligence.self_model import SelfModelState
 from ..social.interactions import CommunicationSystem, RelationshipManager
 from ..world.environment import EnvironmentState
 from ..world.terrain import BIOME_IDS, ID_TO_BIOME, generate_terrain
@@ -57,6 +59,13 @@ class SimulationConfig:
     adaptive_speed: bool = True
     snapshot_interval: int = 50
     policy_mode: str = "ppo_sparse"  # ppo_sparse | gru_ppo | mappo | neat_pure
+    self_model_mode: str = "adaptive"  # none | fixed | adaptive | evolvable
+    metacognition_mode: str = "active_control"  # off | passive | active_control
+    emotion_enabled: bool = True
+    emotional_contagion: bool = False
+    environment_volatility: float = 0.0
+    deception_enabled: bool = True
+    cultural_transmission: bool = True
 
 
 class SpatialGrid:
@@ -300,8 +309,13 @@ class SimulationWorld:
                 genome=g,
                 brain=b,
                 memory=OrganismMemory(capacity=int(round(g.genes["memory_capacity"]))),
-                emotions=AffectiveState(curiosity=g.genes["curiosity_drive"]),
+                emotions=AffectiveState(
+                    curiosity=g.genes["curiosity_drive"],
+                    enabled=getattr(self.config, "emotion_enabled", True),
+                ),
                 lexicon=lex,
+                self_model=SelfModelState(mode=getattr(self.config, "self_model_mode", "adaptive")),
+                metacognition=MetacognitionState(mode=getattr(self.config, "metacognition_mode", "active_control")),
                 energy=float(self.rng.uniform(58.0, 82.0)),
                 health=100.0,
             )
@@ -515,6 +529,21 @@ class SimulationWorld:
             pre_health = org.health
             org.last_hazard_pressure = hazard_dmg
 
+            # Update internal Self-Model (Actual vs Perceived) and Metacognition
+            if not hasattr(org, "self_model"):
+                org.self_model = SelfModelState(mode=getattr(self.config, "self_model_mode", "adaptive"))
+            if not hasattr(org, "metacognition"):
+                org.metacognition = MetacognitionState(mode=getattr(self.config, "metacognition_mode", "active_control"))
+            org.self_model.observe_and_update(
+                tick=self.tick,
+                actual_energy=org.energy / org.max_energy,
+                actual_health=org.health / org.max_health,
+                actual_hazard=min(1.0, hazard_dmg * 1.5),
+                actual_capability=min(1.0, org.intelligence_score),
+                actual_social=min(1.0, (len(neighbors) * 0.15) + org.skills.get("cooperation", 0.1) * 0.25),
+                rng=self.rng,
+            )
+
             hub = self.get_species_hub(org.species_id)
             sample_mod = (self.tick + org.age) % 2 == 0 or hazard_dmg > 0.1
             rnd_nov = getattr(org, "rnd_novelty_last", 0.0)
@@ -591,6 +620,14 @@ class SimulationWorld:
             if near_temple:
                 action_bias[16] += 1.45  # worship at shrine
             explore_eps = org.emotions.exploration_modifier() * (0.5 + 0.5 * org.genome.genes["exploration_tendency"])
+            org_conf = org.metacognition.estimate_confidence(
+                None,
+                org.self_model.uncertainty,
+                org.energy / org.max_energy,
+            )
+            if org.metacognition.should_seek_information(org.self_model.uncertainty, hazard_dmg):
+                action_bias[1] += 0.90  # explore
+                action_bias[2] += 0.55  # search
             val_est = 0.0
             if getattr(org, "forced_action", None) in ACTIONS:
                 from ..intelligence.brain import ACTION_TO_IDX
@@ -968,11 +1005,20 @@ class SimulationWorld:
                             genome=kid_genome,
                             brain=kid_brain,
                             memory=OrganismMemory(capacity=int(round(kid_genome.genes["memory_capacity"]))),
-                            emotions=AffectiveState(curiosity=kid_genome.genes["curiosity_drive"]),
+                            emotions=AffectiveState(
+                                curiosity=kid_genome.genes["curiosity_drive"],
+                                enabled=getattr(self.config, "emotion_enabled", True),
+                            ),
                             lexicon=kid_lex,
+                            self_model=org.self_model.inherit(self.rng, self.config.mutation_scale),
+                            metacognition=MetacognitionState(mode=getattr(self.config, "metacognition_mode", "active_control")),
                             energy=max(28.0, per_kid_energy),
                             health=100.0,
-                            known_blueprints=list(org.known_blueprints[:6]) if self.config.social_learning_enabled else [],
+                            known_blueprints=(
+                                list(org.known_blueprints[:6])
+                                if (self.config.social_learning_enabled and getattr(self.config, "cultural_transmission", True))
+                                else []
+                            ),
                         )
                         kid.compute_metrics()
                         kid.add_lifetime_event(self.tick, "birth", f"Born from {org.organism_id} (Gen {kid.generation})")
@@ -1159,6 +1205,8 @@ class SimulationWorld:
                 1 for nb in neighbors if self.relationships.trust_between(org.organism_id, nb.organism_id) < -0.2
             )
             nearby_allies = len(neighbors) - nearby_threats
+            nbr_valences = [getattr(nb.emotions, "valence", 0.0) for nb in neighbors[:6]]
+            avg_nbr_valence = float(np.mean(nbr_valences)) if nbr_valences else 0.0
             org.emotions.update(
                 tick=self.tick,
                 energy_ratio=org.energy / org.max_energy,
@@ -1171,7 +1219,10 @@ class SimulationWorld:
                 attachment_gene=org.genome.genes["attachment_tendency"],
                 discovered_novelty=discovered_novelty,
                 curiosity_surprise=min(0.4, rnd_nov + icm_surp),
+                neighbor_valence=avg_nbr_valence,
+                contagion_strength=0.28 if getattr(self.config, "emotional_contagion", False) else 0.0,
             )
+            org.metacognition.record_outcome(org_conf, reward, hazard_dmg)
 
             # Record memory, live inner thought & PPO/MAPPO update
             org.update_thought(action_name, biome_name, hazard_dmg, near_temple)
