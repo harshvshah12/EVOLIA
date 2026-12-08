@@ -176,6 +176,45 @@ class ExperimentRunnerManager:
         self._active_jobs: Dict[str, Dict[str, Any]] = {}
         self._cancel_flags: set[str] = set()
 
+    def is_busy(self) -> bool:
+        with self._lock:
+            return any(j.get("status") == "running" for j in self._active_jobs.values())
+
+    def start_all_suite(
+        self,
+        db: DatabaseManager,
+        seeds: Optional[List[int]] = None,
+        ticks: int = 40,
+        initial_population: int = 18,
+        rerun_all: bool = False,
+    ) -> Dict[str, Any]:
+        from .registry import EXPERIMENT_REGISTRY
+
+        db.cleanup_stale_runs(remove_failed=True)
+        existing = db.list_research_runs(limit=400)
+        done_keys = {r["experiment_key"] for r in existing if r.get("status") == "completed"}
+        seed_list = [int(s) for s in (seeds or [101, 202])][:4]
+        batch_ids: List[str] = []
+        queued_exps: List[str] = []
+        for sp in EXPERIMENT_REGISTRY:
+            if not rerun_all and sp["key"] in done_keys:
+                continue
+            started = self.start_batch(
+                db=db,
+                experiment_key=sp["key"],
+                seeds=seed_list,
+                ticks=ticks,
+                initial_population=initial_population,
+            )
+            batch_ids.append(started["batch_id"])
+            queued_exps.append(sp["key"])
+        return {
+            "suite_id": f"suite-{uuid.uuid4().hex[:8]}",
+            "queued_experiments": queued_exps,
+            "batch_ids": batch_ids,
+            "total_batches": len(batch_ids),
+        }
+
     def start_batch(
         self,
         db: DatabaseManager,
@@ -406,18 +445,20 @@ class ExperimentRunnerManager:
                             }
                         )
 
-                    db.upsert_research_run(
-                        run_id=run_id,
-                        experiment_key=exp_key,
-                        experiment_title=spec["title"],
-                        group_name=grp["group_name"],
-                        seed=seed,
-                        status="running",
-                        progress=min(0.95, done_t / max(1, ticks)),
-                        ticks_total=ticks,
-                        ticks_completed=done_t,
-                        config=item["config"],
-                    )
+                    # Commit lightweight progress checkpoint mid-run and at end (avoids frequent SQLite flushes)
+                    if done_t == ticks or abs(done_t - ticks // 2) <= step_n:
+                        db.upsert_research_run(
+                            run_id=run_id,
+                            experiment_key=exp_key,
+                            experiment_title=spec["title"],
+                            group_name=grp["group_name"],
+                            seed=seed,
+                            status="running",
+                            progress=min(0.95, done_t / max(1, ticks)),
+                            ticks_total=ticks,
+                            ticks_completed=done_t,
+                            config=item["config"],
+                        )
 
                 final_metrics = _extract_tick_metrics(world, initial_population)
                 final_metrics["recovery_time_t"] = float(

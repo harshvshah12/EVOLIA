@@ -176,6 +176,35 @@ export const evoliaApi = {
     }),
 
   exportUrl: (path: string) => `${API_BASE}${path}`,
+
+  downloadExport: async (path: string, filename: string): Promise<void> => {
+    const res = await fetch(`${API_BASE}${path}`);
+    if (!res.ok) {
+      let detail = `Export failed (HTTP ${res.status})`;
+      try {
+        const body = await res.json();
+        if (body?.detail) detail = String(body.detail);
+      } catch {
+        // ignore parse failure
+      }
+      throw new Error(detail);
+    }
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+  },
+
+  runAllObservatory: (payload?: { seeds?: number[]; ticks?: number; initial_population?: number }) =>
+    request<{ suite_id: string; queued_experiments: string[]; batch_ids: string[]; total_batches: number }>('/api/observatory/run-all', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
 };
 
 export function connectWorldSocket(onMessage: (msg: any) => void, onStatus: (connected: boolean) => void): () => void {

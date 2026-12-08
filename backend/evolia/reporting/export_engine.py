@@ -11,7 +11,7 @@ from fpdf import FPDF
 
 
 def _latin1_safe(text: str) -> str:
-    """Ensure fpdf2 core fonts (Helvetica) never fail on Unicode punctuation/math symbols."""
+    """Ensure fpdf2 core fonts (Helvetica) never fail on Unicode punctuation/math symbols or unbreakable tokens."""
     replacements = {
         "\u2014": "--",
         "\u2013": "-",
@@ -31,7 +31,14 @@ def _latin1_safe(text: str) -> str:
     }
     for k, v in replacements.items():
         text = text.replace(k, v)
-    return text.encode("latin-1", "replace").decode("latin-1")
+    safe = text.encode("latin-1", "replace").decode("latin-1")
+    # Insert soft breaks inside ultra-long unbroken tokens (> 60 chars) so fpdf2 never raises width exceptions
+    words = []
+    for tok in safe.split(" "):
+        if len(tok) > 60:
+            tok = " ".join(tok[i : i + 60] for i in range(0, len(tok), 60))
+        words.append(tok)
+    return " ".join(words)
 
 
 def export_paper_markdown(paper: Dict[str, Any]) -> bytes:

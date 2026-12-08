@@ -197,7 +197,12 @@ class SimulationManager:
                 pass
 
     def _run_loop(self) -> None:
+        from ..experiments import EXPERIMENT_RUNNER
+
         while not self._stop_event.is_set():
+            if EXPERIMENT_RUNNER.is_busy():
+                time.sleep(0.5)
+                continue
             world = self.worlds.get(self.active_world_id or "")
             if self.running and world is not None:
                 t0 = time.perf_counter()

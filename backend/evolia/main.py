@@ -6,6 +6,14 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import torch
+
+torch.set_num_threads(1)
+try:
+    torch.set_num_interop_threads(1)
+except Exception:
+    pass
+
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
@@ -542,6 +550,13 @@ class ObservatoryBatchRequest(BaseModel):
     custom_groups: Optional[List[Dict[str, Any]]] = None
 
 
+class ObservatoryRunAllRequest(BaseModel):
+    seeds: List[int] = Field(default_factory=lambda: [101, 202])
+    ticks: int = Field(default=40, ge=20, le=200)
+    initial_population: int = Field(default=18, ge=14, le=40)
+    rerun_all: bool = False
+
+
 class PaperGenerateRequest(BaseModel):
     selected_experiments: Optional[List[str]] = None
     selected_run_ids: Optional[List[str]] = None
@@ -583,15 +598,21 @@ def get_observatory_experiment_detail(experiment_key: str) -> Dict[str, Any]:
     spec = get_experiment_spec(experiment_key)
     if spec is None:
         raise HTTPException(status_code=404, detail="Experiment not found")
-    runs = db.list_research_runs(experiment_key=experiment_key, limit=120)
-    completed = [db.get_run_detail(r["run_id"]) or r for r in runs if r["status"] == "completed"]
+    runs = db.list_research_runs(experiment_key=experiment_key, limit=80)
+    completed_summary = [r for r in runs if r["status"] == "completed"]
+    # Hydrate full trajectories only for latest 12 completed runs to prevent SQLite/RAM spikes
+    hydrated_map: Dict[str, Dict[str, Any]] = {}
+    for cr in completed_summary[:12]:
+        det = db.get_run_detail(cr["run_id"])
+        if det:
+            hydrated_map[cr["run_id"]] = det
+    completed = [hydrated_map.get(r["run_id"], r) for r in completed_summary]
     analysis = analyze_experiment_runs(spec, completed)
     explainability = build_five_layer_explainability(spec, analysis, completed)
 
-    # Aggregate latest organism self-model & metacognition snapshots across latest completed run
     org_snapshots: List[Dict[str, Any]] = []
     reliability_bins: List[Dict[str, Any]] = []
-    for cr in completed[:3]:
+    for cr in list(hydrated_map.values())[:3]:
         snaps = cr.get("organism_snapshots", [])
         if snaps:
             org_snapshots.extend(snaps)
@@ -601,10 +622,10 @@ def get_observatory_experiment_detail(experiment_key: str) -> Dict[str, Any]:
 
     return {
         "spec": spec,
-        "runs": runs,
+        "runs": runs[:40],
         "analysis": analysis,
         "explainability": explainability,
-        "organism_snapshots": org_snapshots[:120],
+        "organism_snapshots": org_snapshots[:80],
         "reliability_bins": reliability_bins,
     }
 
@@ -622,6 +643,23 @@ def start_observatory_batch(req: ObservatoryBatchRequest) -> Dict[str, Any]:
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/observatory/run-all")
+def run_all_observatory_experiments(req: ObservatoryRunAllRequest) -> Dict[str, Any]:
+    return EXPERIMENT_RUNNER.start_all_suite(
+        db=db,
+        seeds=req.seeds,
+        ticks=req.ticks,
+        initial_population=req.initial_population,
+        rerun_all=req.rerun_all,
+    )
+
+
+@app.post("/api/observatory/cleanup")
+def cleanup_stale_observatory_runs(remove_failed: bool = True) -> Dict[str, Any]:
+    deleted = db.cleanup_stale_runs(remove_failed=remove_failed)
+    return {"deleted_runs": deleted}
 
 
 @app.get("/api/observatory/batches/{batch_id}")
@@ -725,36 +763,39 @@ def export_generated_paper(paper_id: str, fmt: str) -> Response:
     run_set = set(paper.get("selected_runs", []))
     matched_runs = [r for r in all_runs if r["run_id"] in run_set]
 
-    if fmt == "md":
-        return Response(
-            content=export_paper_markdown(paper),
-            media_type="text/markdown",
-            headers={"Content-Disposition": f'attachment; filename="{paper_id}.md"'},
-        )
-    elif fmt == "pdf":
-        return Response(
-            content=export_paper_pdf(paper),
-            media_type="application/pdf",
-            headers={"Content-Disposition": f'attachment; filename="{paper_id}.pdf"'},
-        )
-    elif fmt == "docx":
-        return Response(
-            content=export_paper_docx(paper),
-            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            headers={"Content-Disposition": f'attachment; filename="{paper_id}.docx"'},
-        )
-    elif fmt == "csv":
-        return Response(
-            content=export_runs_csv(matched_runs),
-            media_type="text/csv",
-            headers={"Content-Disposition": f'attachment; filename="{paper_id}_runs.csv"'},
-        )
-    elif fmt == "json":
-        return Response(
-            content=export_paper_json(paper, matched_runs),
-            media_type="application/json",
-            headers={"Content-Disposition": f'attachment; filename="{paper_id}.json"'},
-        )
+    try:
+        if fmt == "md":
+            return Response(
+                content=export_paper_markdown(paper),
+                media_type="text/markdown",
+                headers={"Content-Disposition": f'attachment; filename="{paper_id}.md"'},
+            )
+        elif fmt == "pdf":
+            return Response(
+                content=export_paper_pdf(paper),
+                media_type="application/pdf",
+                headers={"Content-Disposition": f'attachment; filename="{paper_id}.pdf"'},
+            )
+        elif fmt == "docx":
+            return Response(
+                content=export_paper_docx(paper),
+                media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                headers={"Content-Disposition": f'attachment; filename="{paper_id}.docx"'},
+            )
+        elif fmt == "csv":
+            return Response(
+                content=export_runs_csv(matched_runs),
+                media_type="text/csv",
+                headers={"Content-Disposition": f'attachment; filename="{paper_id}_runs.csv"'},
+            )
+        elif fmt == "json":
+            return Response(
+                content=export_paper_json(paper, matched_runs),
+                media_type="application/json",
+                headers={"Content-Disposition": f'attachment; filename="{paper_id}.json"'},
+            )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Paper export ({fmt}) error: {exc}")
     raise HTTPException(status_code=400, detail="Unsupported export format; use pdf, docx, md, csv, or json")
 
 

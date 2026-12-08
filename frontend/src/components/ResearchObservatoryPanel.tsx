@@ -112,30 +112,40 @@ export const ResearchObservatoryPanel: React.FC<{
     if (selectedKey) loadDetail(selectedKey);
   }, [selectedKey, loadDetail]);
 
-  // Poll active batch while running (stop cleanly if batch disappeared on server restart)
+  // Poll active batch cleanly using activeBatchId so progress updates never re-create intervals
+  const activeBatchId = activeBatch?.status === 'running' ? activeBatch.batch_id : null;
   useEffect(() => {
-    if (!activeBatch || activeBatch.status !== 'running') return;
+    if (!activeBatchId) return;
     let cancelled = false;
+    let inFlight = false;
     const timer = window.setInterval(async () => {
-      if (cancelled) return;
+      if (cancelled || inFlight) return;
+      inFlight = true;
       try {
-        const st = await evoliaApi.getObservatoryBatch(activeBatch.batch_id);
+        const st = await evoliaApi.getObservatoryBatch(activeBatchId);
+        if (cancelled) return;
         setActiveBatch(st);
         if (st.status !== 'running') {
-          await loadDetail(selectedKey);
+          window.clearInterval(timer);
+          await loadDetail(activeKeyRef.current);
           await loadExperiments();
         }
       } catch {
-        setActiveBatch(null);
-        await loadDetail(selectedKey);
-        await loadExperiments();
+        window.clearInterval(timer);
+        if (!cancelled) {
+          setActiveBatch(null);
+          await loadDetail(activeKeyRef.current);
+          await loadExperiments();
+        }
+      } finally {
+        inFlight = false;
       }
-    }, 1500);
+    }, 1800);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [activeBatch, selectedKey, loadDetail, loadExperiments]);
+  }, [activeBatchId, loadDetail, loadExperiments]);
 
   const handleLaunch = async () => {
     if (launching || activeBatch?.status === 'running') return;
@@ -205,7 +215,7 @@ export const ResearchObservatoryPanel: React.FC<{
       {/* Left 18-Experiment Navigator */}
       <aside className="xl:col-span-3 space-y-4">
         <div className="rounded-xl bg-[#181B21] border border-[#262B35] p-4">
-          <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center justify-between mb-2">
             <h2 className="text-sm font-semibold tracking-tight text-slate-100 flex items-center gap-2">
               <FlaskConical className="w-4 h-4 text-cyan-400" />
               18 Research Experiments
@@ -214,6 +224,30 @@ export const ResearchObservatoryPanel: React.FC<{
               {experiments.filter((e) => e.completed_runs > 0).length}/18 active
             </span>
           </div>
+          <button
+            type="button"
+            disabled={launching || activeBatch?.status === 'running'}
+            onClick={async () => {
+              setLaunching(true);
+              setApiError(null);
+              try {
+                const res = await evoliaApi.runAllObservatory({ seeds: [101, 202], ticks: 40, initial_population: 18 });
+                if (res.batch_ids?.length) {
+                  setActiveBatch({ batch_id: res.batch_ids[0], experiment_key: selectedKey, status: 'running', total_runs: res.total_batches * 2, completed_runs: 0, progress: 0.05 });
+                  setSubTab('live');
+                }
+                await loadExperiments();
+              } catch (err: any) {
+                setApiError(err?.message || 'Failed to launch full suite');
+              } finally {
+                setLaunching(false);
+              }
+            }}
+            className="w-full mb-3 py-1.5 rounded-lg bg-[#12151B] border border-[#2A2F3A] hover:border-cyan-400 text-xs font-medium text-cyan-300 flex items-center justify-center gap-1.5 disabled:opacity-50"
+          >
+            <Play className="w-3.5 h-3.5" />
+            Run Remaining / All 18 Experiments
+          </button>
 
           <div className="space-y-4 max-h-[72vh] overflow-y-auto pr-1">
             {DOMAINS.map((dom) => {
@@ -644,20 +678,28 @@ export const ResearchObservatoryPanel: React.FC<{
                     {detail?.runs?.length || 0} persisted runs in SQLite database
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <a
-                      href={evoliaApi.exportUrl(`/api/observatory/experiments/${selectedKey}/export/csv`)}
-                      download
+                    <button
+                      type="button"
+                      onClick={() =>
+                        evoliaApi
+                          .downloadExport(`/api/observatory/experiments/${selectedKey}/export/csv`, `${selectedKey}_runs.csv`)
+                          .catch((err) => setApiError(err?.message || 'CSV export failed'))
+                      }
                       className="px-3 py-1.5 rounded-lg bg-[#12151B] border border-[#2A2F3A] hover:border-cyan-400 text-xs text-slate-200 inline-flex items-center gap-1.5"
                     >
                       <Download className="w-3.5 h-3.5 text-cyan-400" /> Export CSV
-                    </a>
-                    <a
-                      href={evoliaApi.exportUrl(`/api/observatory/experiments/${selectedKey}/export/json`)}
-                      download
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        evoliaApi
+                          .downloadExport(`/api/observatory/experiments/${selectedKey}/export/json`, `${selectedKey}_dataset.json`)
+                          .catch((err) => setApiError(err?.message || 'JSON export failed'))
+                      }
                       className="px-3 py-1.5 rounded-lg bg-[#12151B] border border-[#2A2F3A] hover:border-cyan-400 text-xs text-slate-200 inline-flex items-center gap-1.5"
                     >
                       <Download className="w-3.5 h-3.5 text-teal-400" /> Export JSON
-                    </a>
+                    </button>
                     {onNavigateToReports && (
                       <button
                         onClick={() => onNavigateToReports(selectedKey)}

@@ -11,6 +11,8 @@ export const ResearchReportsPanel: React.FC<{ initialExperimentKey?: string | nu
   const [papers, setPapers] = useState<any[]>([]);
   const [activePaper, setActivePaper] = useState<any | null>(null);
   const [generating, setGenerating] = useState(false);
+  const [downloadingFmt, setDownloadingFmt] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
 
@@ -51,6 +53,23 @@ export const ResearchReportsPanel: React.FC<{ initialExperimentKey?: string | nu
       setActivePaper(paper);
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const handleExport = async (fmt: 'pdf' | 'docx' | 'md' | 'csv' | 'json') => {
+    if (!activePaper) return;
+    setDownloadingFmt(fmt);
+    setExportError(null);
+    try {
+      const ext = fmt === 'csv' ? 'runs.csv' : fmt;
+      await evoliaApi.downloadExport(
+        `/api/observatory/papers/${activePaper.paper_id}/export/${fmt}`,
+        `${activePaper.paper_id}.${ext}`
+      );
+    } catch (err: any) {
+      setExportError(err?.message || `Failed to export ${fmt.toUpperCase()}`);
+    } finally {
+      setDownloadingFmt(null);
     }
   };
 
@@ -175,21 +194,28 @@ export const ResearchReportsPanel: React.FC<{ initialExperimentKey?: string | nu
                 <h1 className="text-lg font-semibold text-slate-100 mt-0.5">{activePaper.title}</h1>
               </div>
 
-              {/* Multi-Format Export Buttons */}
+              {/* Multi-Format Export Buttons (Blob download — never navigates tab away to Railway) */}
               <div className="flex flex-wrap gap-2">
                 {(['pdf', 'docx', 'md', 'csv', 'json'] as const).map((fmt) => (
-                  <a
+                  <button
                     key={fmt}
-                    href={evoliaApi.exportUrl(`/api/observatory/papers/${activePaper.paper_id}/export/${fmt}`)}
-                    download
-                    className="px-2.5 py-1.5 rounded-lg bg-[#111318] border border-[#2A2F3A] hover:border-cyan-400 text-xs font-mono-num uppercase text-slate-200 inline-flex items-center gap-1"
+                    type="button"
+                    disabled={downloadingFmt !== null}
+                    onClick={() => handleExport(fmt)}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#111318] border border-[#2A2F3A] hover:border-cyan-400 text-xs font-mono-num uppercase text-slate-200 inline-flex items-center gap-1 disabled:opacity-50"
                   >
                     <Download className="w-3 h-3 text-cyan-400" />
-                    {fmt}
-                  </a>
+                    {downloadingFmt === fmt ? `...` : fmt}
+                  </button>
                 ))}
               </div>
             </div>
+
+            {exportError && (
+              <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/40 text-xs text-rose-300 font-mono-num">
+                {exportError}
+              </div>
+            )}
 
             {/* Quality & Provenance Completeness Bar */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs font-mono-num">

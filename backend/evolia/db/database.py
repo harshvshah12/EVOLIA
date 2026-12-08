@@ -564,6 +564,20 @@ class DatabaseManager:
                 for r in rows
             ]
 
+    def cleanup_stale_runs(self, remove_failed: bool = True) -> int:
+        """Remove orphaned queued/running (and optionally failed) run rows left behind by container restarts."""
+        statuses = ["queued", "running"] + (["failed"] if remove_failed else [])
+        with self.SessionLocal() as db:
+            stale_ids = [r.run_id for r in db.query(ExperimentRunRow.run_id).filter(ExperimentRunRow.status.in_(statuses)).all()]
+            if not stale_ids:
+                return 0
+            db.query(ExperimentMetricRow).filter(ExperimentMetricRow.run_id.in_(stale_ids)).delete(synchronize_session=False)
+            db.query(OrganismStateSnapshotRow).filter(OrganismStateSnapshotRow.run_id.in_(stale_ids)).delete(synchronize_session=False)
+            db.query(ExperimentEventRow).filter(ExperimentEventRow.run_id.in_(stale_ids)).delete(synchronize_session=False)
+            deleted = db.query(ExperimentRunRow).filter(ExperimentRunRow.run_id.in_(stale_ids)).delete(synchronize_session=False)
+            db.commit()
+            return int(deleted)
+
     def get_run_detail(self, run_id: str) -> Optional[Dict[str, Any]]:
         with self.SessionLocal() as db:
             r = db.get(ExperimentRunRow, run_id)
