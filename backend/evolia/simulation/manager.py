@@ -1,6 +1,7 @@
 """Persistent Background Simulation Daemon & World Lifecycle Manager."""
 from __future__ import annotations
 
+import gc
 import threading
 import time
 import uuid
@@ -43,8 +44,11 @@ class SimulationManager:
                         if blob:
                             try:
                                 world = SimulationWorld.from_snapshot_blob(blob)
+                                world.config.max_population = min(world.config.max_population, 130)
                                 self.worlds[world.world_id] = world
                                 self.active_world_id = world.world_id
+                                del blob
+                                gc.collect()
                                 return
                             except Exception:
                                 pass

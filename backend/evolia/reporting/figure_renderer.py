@@ -6,9 +6,11 @@ OLS confidence ribbons, and immediate memory release for Railway container safet
 """
 from __future__ import annotations
 
+import ctypes
 import gc
 import io
 import math
+import sys
 from typing import Any, Dict, List, Optional, Tuple
 
 import matplotlib
@@ -31,7 +33,15 @@ INK = "#0F172A"
 MUTED = "#475569"
 GRID = "#CBD5E1"
 PANEL_BG = "#F8FAFC"
-FIG_DPI = 240
+FIG_DPI = 175
+
+
+def _trim_linux_heap() -> None:
+    if sys.platform.startswith("linux"):
+        try:
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+        except Exception:
+            pass
 
 METRIC_LABELS = {
     "self_error": r"$E_{\mathrm{self}}$",
@@ -80,6 +90,7 @@ def _fig_to_png(fig: Figure, dpi: int = FIG_DPI) -> bytes:
     fig.clf()
     del canvas
     gc.collect()
+    _trim_linux_heap()
     return buf.getvalue()
 
 

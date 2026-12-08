@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import gc
+import sys
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -51,6 +54,17 @@ ai_console = GeminiObservationService(db)
 god_console = GeminiGodCommandService(db)
 god_mode_unlocked: bool = CONFIG.god_mode_enabled
 _manual_step_lock = threading.Lock()
+_report_lock = threading.Lock()
+_last_step_ts: float = 0.0
+
+
+def _trim_heap() -> None:
+    gc.collect()
+    if sys.platform.startswith("linux"):
+        try:
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+        except Exception:
+            pass
 
 
 @asynccontextmanager
@@ -234,9 +248,14 @@ def resume_sim() -> Dict[str, Any]:
 
 @app.post("/api/simulation/step")
 def step_sim(req: StepRequest) -> Dict[str, Any]:
+    global _last_step_ts
     world = sim_manager.get_active_world()
-    if _manual_step_lock.acquire(blocking=False):
+    # Ignore automated stale-client background polling (steps <= 8 while daemon is already running)
+    is_auto_poll = sim_manager.running and req.steps <= 8
+    now = time.monotonic()
+    if not is_auto_poll and (now - _last_step_ts) >= 0.8 and _manual_step_lock.acquire(blocking=False):
         try:
+            _last_step_ts = now
             world.step(min(req.steps, 25))
             if world.tick % world.config.snapshot_interval == 0:
                 try:
@@ -746,14 +765,25 @@ def get_observatory_paper(paper_id: str) -> Dict[str, Any]:
 
 @app.post("/api/observatory/papers/generate")
 def create_research_paper(req: PaperGenerateRequest) -> Dict[str, Any]:
-    return generate_research_paper(
-        db=db,
-        selected_experiments=req.selected_experiments,
-        selected_run_ids=req.selected_run_ids,
-        title=req.title,
-        author=req.author,
-        affiliation=req.affiliation,
-    )
+    with _report_lock:
+        was_running = sim_manager.running
+        if was_running:
+            sim_manager.pause()
+        _trim_heap()
+        try:
+            paper = generate_research_paper(
+                db=db,
+                selected_experiments=req.selected_experiments,
+                selected_run_ids=req.selected_run_ids,
+                title=req.title,
+                author=req.author,
+                affiliation=req.affiliation,
+            )
+            _trim_heap()
+            return paper
+        finally:
+            if was_running:
+                sim_manager.start()
 
 
 @app.put("/api/observatory/papers/{paper_id}/sections")
@@ -775,6 +805,19 @@ def update_paper_section(paper_id: str, req: PaperSectionUpdateRequest) -> Dict[
 
 @app.get("/api/observatory/papers/{paper_id}/export/{fmt}")
 def export_generated_paper(paper_id: str, fmt: str) -> Response:
+    with _report_lock:
+        was_running = sim_manager.running
+        if was_running and fmt in ("pdf", "docx"):
+            sim_manager.pause()
+        try:
+            return _export_generated_paper_impl(paper_id, fmt)
+        finally:
+            _trim_heap()
+            if was_running and fmt in ("pdf", "docx"):
+                sim_manager.start()
+
+
+def _export_generated_paper_impl(paper_id: str, fmt: str) -> Response:
     paper = db.get_research_paper(paper_id)
     if paper is None:
         raise HTTPException(status_code=404, detail="Paper not found")
