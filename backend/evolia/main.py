@@ -561,6 +561,8 @@ class PaperGenerateRequest(BaseModel):
     selected_experiments: Optional[List[str]] = None
     selected_run_ids: Optional[List[str]] = None
     title: Optional[str] = None
+    author: Optional[str] = "Harsh Vipul Shah"
+    affiliation: Optional[str] = "School of Computer Engineering and Technology, MIT World Peace University, Pune, India"
 
 
 class PaperSectionUpdateRequest(BaseModel):
@@ -734,6 +736,8 @@ def create_research_paper(req: PaperGenerateRequest) -> Dict[str, Any]:
         selected_experiments=req.selected_experiments,
         selected_run_ids=req.selected_run_ids,
         title=req.title,
+        author=req.author,
+        affiliation=req.affiliation,
     )
 
 

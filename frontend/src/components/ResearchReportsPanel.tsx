@@ -8,6 +8,8 @@ export const ResearchReportsPanel: React.FC<{ initialExperimentKey?: string | nu
   const [experiments, setExperiments] = useState<any[]>([]);
   const [selectedExps, setSelectedExps] = useState<string[]>([]);
   const [customTitle, setCustomTitle] = useState('');
+  const [authorName, setAuthorName] = useState('Harsh Vipul Shah');
+  const [affiliation, setAffiliation] = useState('School of Computer Engineering and Technology, MIT World Peace University, Pune, India');
   const [papers, setPapers] = useState<any[]>([]);
   const [activePaper, setActivePaper] = useState<any | null>(null);
   const [generating, setGenerating] = useState(false);
@@ -48,6 +50,8 @@ export const ResearchReportsPanel: React.FC<{ initialExperimentKey?: string | nu
       const paper = await evoliaApi.generatePaper({
         selected_experiments: selectedExps.length ? selectedExps : undefined,
         title: customTitle.trim() || undefined,
+        author: authorName.trim() || undefined,
+        affiliation: affiliation.trim() || undefined,
       });
       setPapers((prev) => [paper, ...prev]);
       setActivePaper(paper);
@@ -100,9 +104,32 @@ export const ResearchReportsPanel: React.FC<{ initialExperimentKey?: string | nu
             <input
               value={customTitle}
               onChange={(e) => setCustomTitle(e.target.value)}
-              placeholder="Auto-generate consolidated title..."
+              placeholder="Auto-generate consolidated IEEE title..."
               className="w-full px-3 py-1.5 rounded-lg bg-[#111318] border border-[#2A2F3A] text-xs text-slate-100"
             />
+          </div>
+
+          <div className="grid grid-cols-1 gap-2">
+            <div>
+              <label className="block text-[11px] uppercase tracking-wider text-slate-400 mb-1">
+                IEEE Author
+              </label>
+              <input
+                value={authorName}
+                onChange={(e) => setAuthorName(e.target.value)}
+                className="w-full px-3 py-1.5 rounded-lg bg-[#111318] border border-[#2A2F3A] text-xs text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] uppercase tracking-wider text-slate-400 mb-1">
+                University / Affiliation
+              </label>
+              <input
+                value={affiliation}
+                onChange={(e) => setAffiliation(e.target.value)}
+                className="w-full px-3 py-1.5 rounded-lg bg-[#111318] border border-[#2A2F3A] text-xs text-slate-100"
+              />
+            </div>
           </div>
 
           <div>
@@ -149,7 +176,7 @@ export const ResearchReportsPanel: React.FC<{ initialExperimentKey?: string | nu
             className="w-full py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-[#091015] text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             <FileText className="w-4 h-4" />
-            {generating ? 'Synthesizing 14 Sections...' : 'Generate a Paper'}
+            {generating ? 'Synthesizing 14-Page IEEE Paper...' : 'Generate 14-Page IEEE Paper'}
           </button>
         </div>
 
@@ -189,9 +216,18 @@ export const ResearchReportsPanel: React.FC<{ initialExperimentKey?: string | nu
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#262B35] pb-4">
               <div>
                 <div className="text-[11px] uppercase tracking-wider text-cyan-400 font-medium">
-                  Manuscript ID: {activePaper.paper_id} · {activePaper.status}
+                  IEEE Manuscript · {activePaper.paper_id} · {activePaper.status} · 14 Pages (Two-Column)
                 </div>
                 <h1 className="text-lg font-semibold text-slate-100 mt-0.5">{activePaper.title}</h1>
+                <div className="text-xs text-slate-300 mt-1">
+                  <span className="font-semibold text-slate-100">
+                    {activePaper.author || activePaper.quality_checks?.author || 'Harsh Vipul Shah'}
+                  </span>{' '}
+                  ·{' '}
+                  <span className="text-slate-400">
+                    {activePaper.affiliation || activePaper.quality_checks?.affiliation || 'MIT World Peace University, Pune, India'}
+                  </span>
+                </div>
               </div>
 
               {/* Multi-Format Export Buttons (Blob download — never navigates tab away to Railway) */}
@@ -244,7 +280,40 @@ export const ResearchReportsPanel: React.FC<{ initialExperimentKey?: string | nu
               </div>
             </div>
 
-            {/* Editable 14 Sections */}
+            {/* Abstract & High-DPI Embedded IEEE Figures */}
+            {activePaper.quality_checks?.abstract && (
+              <div className="p-4 rounded-xl bg-[#12151B] border border-[#242934] space-y-1.5">
+                <div className="text-xs font-semibold text-cyan-300">Abstract &amp; Index Terms</div>
+                <p className="text-xs text-slate-200 leading-relaxed">{activePaper.quality_checks.abstract}</p>
+                {activePaper.quality_checks?.index_terms && (
+                  <p className="text-[11px] italic text-slate-400">
+                    Index Terms — {activePaper.quality_checks.index_terms}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {Array.isArray(activePaper.quality_checks?.figures) && activePaper.quality_checks.figures.length > 0 && (
+              <div className="space-y-2.5">
+                <div className="text-xs font-semibold text-slate-200">
+                  Embedded IEEE Figures ({activePaper.quality_checks.figures.length} High-DPI Plots Included in PDF &amp; DOCX)
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {activePaper.quality_checks.figures.map((fig: any) => (
+                    <div key={fig.id} className="p-3 rounded-xl bg-[#12151B] border border-[#242934] space-y-2">
+                      <img
+                        src={`data:image/png;base64,${fig.png_b64}`}
+                        alt={fig.title}
+                        className="w-full rounded border border-[#2A2F3A] bg-white"
+                      />
+                      <p className="text-[11px] text-slate-400 leading-snug">{fig.caption}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Editable IEEE Chapters */}
             <div className="space-y-3">
               {(activePaper.sections || []).map((sec: any) => {
                 const isEditing = editingSectionId === sec.id;

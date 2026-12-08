@@ -139,9 +139,12 @@ def test_prd_05_async_runner_discovery_paper_and_exports() -> None:
             assert len(disc["graph"]["nodes"]) >= 2
 
             paper = generate_research_paper(tdb, selected_experiments=["exp01_self_modeling", "exp02_metacognition"])
-            assert len(paper["sections"]) == 14
+            assert len(paper["sections"]) == 12
+            assert paper["author"] == "Harsh Vipul Shah"
+            assert "MIT World Peace University" in paper["affiliation"]
             assert paper["quality_checks"]["missing_evidence_disclosed"] is True
             assert "exp02_metacognition" in paper["quality_checks"]["missing_experiments"]
+            assert len(paper["quality_checks"]["figures"]) == 7
 
             pdf_bytes = export_paper_pdf(paper)
             docx_bytes = export_paper_docx(paper)
@@ -149,9 +152,12 @@ def test_prd_05_async_runner_discovery_paper_and_exports() -> None:
             csv_bytes = export_runs_csv(tdb.list_research_runs())
             json_bytes = export_paper_json(paper, tdb.list_research_runs())
 
+            import re
             assert pdf_bytes.startswith(b"%PDF")
+            assert len(re.findall(rb"/Type\s*/Page\b", pdf_bytes)) == 14
             assert docx_bytes.startswith(b"PK")
-            assert b"# " in md_bytes
+            assert b"Harsh Vipul Shah" in md_bytes
+            assert b"MIT World Peace University" in md_bytes
             assert b"run_id,experiment_key" in csv_bytes
             assert b"verified_runs" in json_bytes
         finally:
