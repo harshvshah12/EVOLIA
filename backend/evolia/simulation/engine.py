@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import gc
 import gzip
 import hashlib
 import json
@@ -47,7 +48,7 @@ class SimulationConfig:
     height: int = 64
     preset: str = "planetary_continents"
     initial_population: int = 80
-    max_population: int = 350
+    max_population: int = 180
     scarcity_factor: float = 1.0
     mutation_scale: float = 1.0
     learning_enabled: bool = True
@@ -1309,12 +1310,12 @@ class SimulationWorld:
                 self.map_elites = MAPElitesArchive()
             self.map_elites.update(self.living_organisms(), self.tick)
 
-        # Bound deceased organisms & stale relationship edges in memory (already persisted to SQLite)
-        if self.tick % 50 == 0:
-            if len(self.organisms) > 450:
+        # Bound deceased organisms & stale relationship edges tightly for 512MB container safety
+        if self.tick % 25 == 0:
+            if len(self.organisms) > 220:
                 dead_ids = [oid for oid, o in self.organisms.items() if not o.alive]
-                if len(dead_ids) > 120:
-                    for did in dead_ids[:-120]:
+                if len(dead_ids) > 40:
+                    for did in dead_ids[:-40]:
                         del self.organisms[did]
             stale_edges = [
                 k for k in self.relationships.edges.keys()
@@ -1322,6 +1323,7 @@ class SimulationWorld:
             ]
             for k in stale_edges:
                 del self.relationships.edges[k]
+            gc.collect()
 
         # Periodic metrics sample
         if self.tick % 5 == 0:

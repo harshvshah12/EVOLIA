@@ -210,9 +210,13 @@ export const evoliaApi = {
 };
 
 export function connectWorldSocket(onMessage: (msg: any) => void, onStatus: (connected: boolean) => void): () => void {
+  const defaultProdWs =
+    typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app')
+      ? 'wss://evolia-engine-production.up.railway.app'
+      : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`;
   const wsBase = API_BASE
     ? API_BASE.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:')
-    : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`;
+    : defaultProdWs;
   const wsUrl = `${wsBase}/ws/world`;
   let ws: WebSocket | null = null;
   let closed = false;

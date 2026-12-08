@@ -207,7 +207,7 @@ export function App() {
     return disconnect;
   }, [refreshWorld, applyFramePayload]);
 
-  // Automatic HTTP step/sync fallback when deployed on serverless environments without persistent WS
+  // Lightweight read-only HTTP frame sync when WebSocket is temporarily reconnecting (never mutates/steps server)
   useEffect(() => {
     if (wsConnected || !running) {
       if (wsConnected) setHttpSyncActive(false);
@@ -219,31 +219,30 @@ export function App() {
     const grace = window.setTimeout(() => {
       if (cancelled) return;
       setHttpSyncActive(true);
-      const tickStep = async () => {
+      const syncLatestFrame = async () => {
         if (cancelled || inFlight) return;
         inFlight = true;
         try {
-          const batch = Math.max(1, Math.min(6, Math.round((speed || 10) * 0.5)));
-          const r = await evoliaApi.step(batch);
-          if (!cancelled) {
-            applyFramePayload(r.frame, r.summary);
+          const cur = await evoliaApi.currentWorld();
+          if (!cancelled && cur?.frame) {
+            applyFramePayload(cur.frame, cur.summary);
           }
         } catch {
-          // Transient cold start retry next tick
+          // Transient reconnect retry
         } finally {
           inFlight = false;
         }
       };
-      void tickStep();
-      timer = window.setInterval(() => void tickStep(), 750);
-    }, 2200);
+      void syncLatestFrame();
+      timer = window.setInterval(() => void syncLatestFrame(), 1500);
+    }, 2500);
 
     return () => {
       cancelled = true;
       window.clearTimeout(grace);
       if (timer) window.clearInterval(timer);
     };
-  }, [wsConnected, running, speed, applyFramePayload]);
+  }, [wsConnected, running, applyFramePayload]);
 
   const inspectOrganism = useCallback(async (id: string) => {
     setSelectedOrganismId(id);

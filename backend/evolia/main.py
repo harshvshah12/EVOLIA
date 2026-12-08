@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import gc
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -48,6 +50,7 @@ if CONFIG.is_vercel:
 ai_console = GeminiObservationService(db)
 god_console = GeminiGodCommandService(db)
 god_mode_unlocked: bool = CONFIG.god_mode_enabled
+_manual_step_lock = threading.Lock()
 
 
 @asynccontextmanager
@@ -232,12 +235,16 @@ def resume_sim() -> Dict[str, Any]:
 @app.post("/api/simulation/step")
 def step_sim(req: StepRequest) -> Dict[str, Any]:
     world = sim_manager.get_active_world()
-    world.step(req.steps)
-    if world.tick % world.config.snapshot_interval == 0:
+    if _manual_step_lock.acquire(blocking=False):
         try:
-            sim_manager.persist_world(world)
-        except Exception:
-            pass
+            world.step(min(req.steps, 25))
+            if world.tick % world.config.snapshot_interval == 0:
+                try:
+                    sim_manager.persist_world(world)
+                except Exception:
+                    pass
+        finally:
+            _manual_step_lock.release()
     frame = world.live_frame_payload()
     if frame.get("resource_items") is None:
         frame["resource_items"] = world.env.visual_resource_items()
