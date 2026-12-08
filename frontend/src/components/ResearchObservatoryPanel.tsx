@@ -13,6 +13,7 @@ import {
   StopCircle,
 } from 'lucide-react';
 import { evoliaApi } from '../api/client';
+import { OBSERVATORY_CATALOG } from '../data/observatoryCatalog';
 import {
   GroupTrajectoryChart,
   ReliabilityCalibrationChart,
@@ -40,11 +41,14 @@ const DOMAINS = [
 export const ResearchObservatoryPanel: React.FC<{
   onNavigateToReports?: (expKey: string) => void;
 }> = ({ onNavigateToReports }) => {
-  const [experiments, setExperiments] = useState<any[]>([]);
+  const [experiments, setExperiments] = useState<any[]>(() =>
+    OBSERVATORY_CATALOG.map((e) => ({ ...e, total_runs: 0, completed_runs: 0, active_runs: 0 }))
+  );
   const [selectedKey, setSelectedKey] = useState<string>('exp01_self_modeling');
   const [subTab, setSubTab] = useState<SubTab>('overview');
   const [detail, setDetail] = useState<any | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [apiError, setApiError] = useState<string | null>(null);
 
   // Run configuration state
   const [seedsText, setSeedsText] = useState('101, 202, 303');
@@ -57,20 +61,37 @@ export const ResearchObservatoryPanel: React.FC<{
   const loadExperiments = useCallback(async () => {
     try {
       const res = await evoliaApi.listObservatoryExperiments();
-      setExperiments(res.experiments || []);
-    } catch {
-      // handled gracefully
+      if (res.experiments?.length) {
+        setExperiments(res.experiments);
+        setApiError(null);
+      }
+    } catch (err: any) {
+      setApiError(err?.message || 'Unable to reach Research Observatory API');
     }
   }, []);
 
   const loadDetail = useCallback(async (key: string) => {
+    const fallbackSpec = OBSERVATORY_CATALOG.find((e) => e.key === key) || OBSERVATORY_CATALOG[0];
+    setCustomGroups(fallbackSpec?.groups || []);
+    setSelectedTrajectoryMetric(fallbackSpec?.primary_metrics?.[0] || 'avg_fitness');
     setLoadingDetail(true);
     try {
       const res = await evoliaApi.getObservatoryExperiment(key);
       setDetail(res);
-      setCustomGroups(res.spec?.groups || []);
+      setCustomGroups(res.spec?.groups || fallbackSpec?.groups || []);
       const firstMetric = res.spec?.primary_metrics?.[0] || 'avg_fitness';
       setSelectedTrajectoryMetric(firstMetric);
+      setApiError(null);
+    } catch (err: any) {
+      setDetail({
+        spec: fallbackSpec,
+        runs: [],
+        analysis: { status: 'insufficient_data', hypothesis_verdict: 'Unavailable (Backend Syncing)' },
+        explainability: { layers: [] },
+        organism_snapshots: [],
+        reliability_bins: [],
+      });
+      setApiError(err?.message || 'Backend Research Observatory endpoint unavailable');
     } finally {
       setLoadingDetail(false);
     }
@@ -103,20 +124,25 @@ export const ResearchObservatoryPanel: React.FC<{
   }, [activeBatch, selectedKey, loadDetail, loadExperiments]);
 
   const handleLaunch = async () => {
+    setApiError(null);
     const parsedSeeds = seedsText
       .split(',')
       .map((s) => parseInt(s.trim(), 10))
       .filter((n) => Number.isFinite(n));
     const seeds = parsedSeeds.length ? parsedSeeds : [101, 202, 303];
-    const started = await evoliaApi.startObservatoryBatch({
-      experiment_key: selectedKey,
-      seeds,
-      ticks,
-      initial_population: initialPop,
-      custom_groups: customGroups.length ? customGroups : undefined,
-    });
-    setActiveBatch({ ...started, progress: 0.02, runs: [] });
-    setSubTab('live');
+    try {
+      const started = await evoliaApi.startObservatoryBatch({
+        experiment_key: selectedKey,
+        seeds,
+        ticks,
+        initial_population: initialPop,
+        custom_groups: customGroups.length ? customGroups : undefined,
+      });
+      setActiveBatch({ ...started, progress: 0.02, runs: [] });
+      setSubTab('live');
+    } catch (err: any) {
+      setApiError(`Failed to start experiment: ${err?.message || 'Backend unavailable'}`);
+    }
   };
 
   const handleCancel = async () => {
@@ -125,7 +151,7 @@ export const ResearchObservatoryPanel: React.FC<{
     setActiveBatch((prev: any) => (prev ? { ...prev, status: 'cancelled' } : prev));
   };
 
-  const spec = detail?.spec;
+  const spec = detail?.spec || OBSERVATORY_CATALOG.find((e) => e.key === selectedKey) || OBSERVATORY_CATALOG[0];
   const analysis = detail?.analysis;
   const completedRuns = useMemo(
     () => (detail?.runs || []).filter((r: any) => r.status === 'completed'),
@@ -247,6 +273,12 @@ export const ResearchObservatoryPanel: React.FC<{
                 </button>
               </div>
             </div>
+
+            {apiError && (
+              <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/40 text-xs text-rose-300 font-mono-num">
+                {apiError}
+              </div>
+            )}
 
             {/* Standardized 6-Tab Sub-Navigation */}
             <div className="flex flex-wrap gap-1 border-b border-[#262B35] pb-2">
