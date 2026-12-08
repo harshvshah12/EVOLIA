@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -49,6 +49,8 @@ export const ResearchObservatoryPanel: React.FC<{
   const [detail, setDetail] = useState<any | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
+  const activeKeyRef = useRef<string>(selectedKey);
+  activeKeyRef.current = selectedKey;
 
   // Run configuration state
   const [seedsText, setSeedsText] = useState('101, 202');
@@ -78,12 +80,14 @@ export const ResearchObservatoryPanel: React.FC<{
     setLoadingDetail(true);
     try {
       const res = await evoliaApi.getObservatoryExperiment(key);
+      if (activeKeyRef.current !== key) return;
       setDetail(res);
       setCustomGroups(res.spec?.groups || fallbackSpec?.groups || []);
       const firstMetric = res.spec?.primary_metrics?.[0] || 'avg_fitness';
       setSelectedTrajectoryMetric(firstMetric);
       setApiError(null);
     } catch (err: any) {
+      if (activeKeyRef.current !== key) return;
       setDetail({
         spec: fallbackSpec,
         runs: [],
@@ -94,7 +98,9 @@ export const ResearchObservatoryPanel: React.FC<{
       });
       setApiError(err?.message || 'Backend Research Observatory endpoint unavailable');
     } finally {
-      setLoadingDetail(false);
+      if (activeKeyRef.current === key) {
+        setLoadingDetail(false);
+      }
     }
   }, []);
 

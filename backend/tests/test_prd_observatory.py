@@ -185,3 +185,31 @@ def test_prd_06_observatory_api_endpoints() -> None:
 
     res_docx = client.get(f"/api/observatory/papers/{pid}/export/docx")
     assert res_docx.status_code == 200 and res_docx.content.startswith(b"PK")
+
+
+def test_prd_07_volatility_metacognition_run_succeeds() -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_path = os.path.join(tmpdir, "test_vol.db")
+        tdb = DatabaseManager(database_url=f"sqlite:///{db_path}")
+        try:
+            batch = EXPERIMENT_RUNNER.start_batch(
+                db=tdb,
+                experiment_key="exp02_metacognition",
+                seeds=[101],
+                ticks=30,
+                initial_population=16,
+                custom_groups=[
+                    {"group_name": "Group C (Active VOI Control)", "metacognition_mode": "active_control", "environment_volatility": 0.4},
+                ],
+            )
+            deadline = time.time() + 30.0
+            status = None
+            while time.time() < deadline:
+                status = EXPERIMENT_RUNNER.get_batch_status(batch["batch_id"], tdb)
+                if status and status["status"] == "completed":
+                    break
+                time.sleep(0.25)
+            assert status is not None and status["status"] == "completed"
+            assert status["runs"][0]["status"] == "completed"
+        finally:
+            tdb.close()

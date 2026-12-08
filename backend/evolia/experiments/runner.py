@@ -360,7 +360,10 @@ class ExperimentRunnerManager:
                     if cfg.environment_volatility > 0.25 and done_t > 0 and (done_t % 18 == 0 or done_t == ticks // 3):
                         shock_mag = cfg.environment_volatility
                         world.env.resources["food"] *= max(0.35, 1.0 - 0.45 * shock_mag)
-                        world.env.climate.storm_intensity = min(0.9, world.env.climate.storm_intensity + 0.35 * shock_mag)
+                        world.env.climate.rainfall = min(1.0, world.env.climate.rainfall + 0.25 * shock_mag)
+                        world.env.climate.global_temp = float(
+                            np.clip(world.env.climate.global_temp + (0.22 if (done_t // 18) % 2 == 0 else -0.22) * shock_mag, 0.15, 0.92)
+                        )
                     world.step(step_n)
                     done_t += step_n
 
