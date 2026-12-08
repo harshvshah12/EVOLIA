@@ -1,6 +1,20 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Download, Edit3, FileText, Save, Sparkles } from 'lucide-react';
 import { evoliaApi } from '../api/client';
+import { MathFormula } from './MathFormula';
+
+const FALLBACK_IEEE_EQUATIONS = [
+  { number: '1', id: 'eq_self_error', title: 'Self-Model L2 & Normalized State Error', latex: String.raw`E_{\mathrm{self}}(t) = \|\hat{\mathbf{x}}_t - \mathbf{x}_t\|_2, \quad E_{\mathrm{norm}}(t) = \frac{1}{\sqrt{d}}\|\hat{\mathbf{x}}_t - \mathbf{x}_t\|_2` },
+  { number: '2', id: 'eq_self_kalman', title: 'Adaptive Internal State Filter', latex: String.raw`\hat{\mathbf{x}}_t = (1 - \alpha)\hat{\mathbf{x}}_{t-1} + \alpha\,\mathrm{clip}(\mathbf{x}_t + \epsilon_t + \mathbf{b}_t,\; 0,\; 1)` },
+  { number: '3', id: 'eq_brier_ece', title: 'Metacognitive Brier Score & Expected Calibration Error', latex: String.raw`\mathrm{Brier} = \frac{1}{N}\sum_{i=1}^{N}(c_i - y_i)^2, \quad \mathrm{ECE} = \sum_{m=1}^{M}\frac{|B_m|}{N}|\mathrm{acc}(B_m)-\mathrm{conf}(B_m)|` },
+  { number: '4', id: 'eq_meta_d', title: "Type-2 Metacognitive Discrimination & VOI Trigger", latex: String.raw`\mathrm{meta}\mathrm{-}d' = \frac{\mu(c \mid y=1)-\mu(c \mid y=0)}{\sqrt{\frac{1}{2}(\sigma^2_{y=1}+\sigma^2_{y=0})}}, \quad \mathrm{VOI}_t = U_{\mathrm{self}}(0.65 + 0.35\,h_t)` },
+  { number: '5', id: 'eq_ppo_complexity', title: 'Clipped PPO Objective & Cognitive Efficiency', latex: String.raw`\mathcal{L}^{\mathrm{CLIP}}(\theta) = \hat{\mathbb{E}}_t[\min(r_t(\theta)\hat{A}_t,\; \mathrm{clip}(r_t, 1-\epsilon, 1+\epsilon)\hat{A}_t)], \quad \eta_{\mathrm{cog}} = \frac{I_{\mathrm{cog}}}{E_{\mathrm{brain}}+\delta}` },
+  { number: '6', id: 'eq_vad_affect', title: 'Non-Conscious Valence-Arousal Contagion & 2x2 Interaction', latex: String.raw`v_t = \lambda_v v_{t-1} + (1-\lambda_v)(v^*_t + \kappa\bar{v}_{\mathcal{N}_t}), \quad AB = (\bar{Y}_{11}-\bar{Y}_{10}) - (\bar{Y}_{01}-\bar{Y}_{00})` },
+  { number: '7', id: 'eq_mutual_info', title: 'Grounded Signal Mutual Information', latex: String.raw`I(S;E) = \sum_{s\in\mathcal{S}}\sum_{e\in\mathcal{E}} p(s,e)\log_2\left(\frac{p(s,e)}{p(s)\,p(e)}\right)` },
+  { number: '8', id: 'eq_gini', title: 'Population Energy Inequality Gini Coefficient', latex: String.raw`G = \frac{2\sum_{i=1}^{n} i\,e_{(i)}}{n\sum_{i=1}^{n} e_{(i)}} - \frac{n+1}{n}` },
+  { number: '9', id: 'eq_biodiversity', title: 'Shannon Diversity & Simpson Species Evenness', latex: String.raw`H' = -\sum_{k=1}^{K} p_k \ln p_k, \quad D = 1 - \sum_{k=1}^{K} p_k^2` },
+  { number: '10', id: 'eq_collective_gain', title: 'Collective Intelligence Synergy & Pearson Cross-Fit', latex: String.raw`G_c = P_{\mathrm{group}} - \frac{1}{M}\sum_{j=1}^{M} P_{\mathrm{ind},j}, \quad r = \frac{\sum (x_i-\bar{x})(y_i-\bar{y})}{\sqrt{\sum (x_i-\bar{x})^2 \sum (y_i-\bar{y})^2}}` },
+];
 
 export const ResearchReportsPanel: React.FC<{ initialExperimentKey?: string | null }> = ({
   initialExperimentKey,
@@ -33,8 +47,24 @@ export const ResearchReportsPanel: React.FC<{ initialExperimentKey?: string | nu
     }
     const pList = paperRes.papers || [];
     setPapers(pList);
-    if (pList.length && !activePaper) setActivePaper(pList[0]);
-  }, [initialExperimentKey, activePaper]);
+    if (pList.length) {
+      setActivePaper((prev: any) => prev ?? pList[0]);
+    }
+  }, [initialExperimentKey]);
+
+  const handleSelectPaper = async (p: any) => {
+    setActivePaper(p);
+    const missingSections = !Array.isArray(p.sections) || p.sections.length === 0;
+    const missingMedia = Array.isArray(p.quality_checks?.figures) && p.quality_checks.figures.length > 0 && !p.quality_checks.figures[0]?.png_b64;
+    if (missingSections || missingMedia) {
+      try {
+        const full = await evoliaApi.getPaper(p.paper_id);
+        setActivePaper(full);
+      } catch {
+        // retain summary metadata if offline
+      }
+    }
+  };
 
   useEffect(() => {
     loadAll();
@@ -187,7 +217,7 @@ export const ResearchReportsPanel: React.FC<{ initialExperimentKey?: string | nu
             {papers.map((p) => (
               <button
                 key={p.paper_id}
-                onClick={() => setActivePaper(p)}
+                onClick={() => handleSelectPaper(p)}
                 className={`w-full text-left p-2.5 rounded-lg border text-xs ${
                   activePaper?.paper_id === p.paper_id
                     ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200'
@@ -293,13 +323,35 @@ export const ResearchReportsPanel: React.FC<{ initialExperimentKey?: string | nu
               </div>
             )}
 
+            {/* Formal Numbered Mathematical Equations (KaTeX) */}
+            {(() => {
+              const eqs =
+                Array.isArray(activePaper.quality_checks?.equations) && activePaper.quality_checks.equations.length > 0
+                  ? activePaper.quality_checks.equations
+                  : FALLBACK_IEEE_EQUATIONS;
+              return (
+                <div className="space-y-2.5">
+                  <div className="text-xs font-semibold text-slate-200">
+                    Mathematical Formulations ({eqs.length} Numbered Equations Included in IEEE PDF &amp; DOCX)
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    {eqs.map((eq: any) => (
+                      <div key={eq.id} className="p-3 rounded-xl bg-[#12151B] border border-[#242934] space-y-1.5 overflow-x-auto">
+                        <MathFormula tex={eq.latex} display label={eq.title} equationNumber={eq.number} className="text-slate-100" />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
             {Array.isArray(activePaper.quality_checks?.figures) && activePaper.quality_checks.figures.length > 0 && (
               <div className="space-y-2.5">
                 <div className="text-xs font-semibold text-slate-200">
                   Embedded IEEE Figures ({activePaper.quality_checks.figures.length} High-DPI Plots Included in PDF &amp; DOCX)
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {activePaper.quality_checks.figures.map((fig: any) => (
+                  {activePaper.quality_checks.figures.filter((fig: any) => fig.png_b64).map((fig: any) => (
                     <div key={fig.id} className="p-3 rounded-xl bg-[#12151B] border border-[#242934] space-y-2">
                       <img
                         src={`data:image/png;base64,${fig.png_b64}`}

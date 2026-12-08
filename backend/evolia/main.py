@@ -729,6 +729,14 @@ def list_observatory_papers() -> Dict[str, Any]:
     return {"papers": db.list_research_papers()}
 
 
+@app.get("/api/observatory/papers/{paper_id}")
+def get_observatory_paper(paper_id: str) -> Dict[str, Any]:
+    paper = db.get_research_paper(paper_id)
+    if paper is None:
+        raise HTTPException(status_code=404, detail="Paper not found")
+    return paper
+
+
 @app.post("/api/observatory/papers/generate")
 def create_research_paper(req: PaperGenerateRequest) -> Dict[str, Any]:
     return generate_research_paper(

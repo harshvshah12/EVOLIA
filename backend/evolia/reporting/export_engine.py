@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import csv
+import gc
 import io
 import json
 from typing import Any, Dict, List
@@ -13,6 +14,8 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Pt
 from fpdf import FPDF
+
+from .equations import render_core_equations_b64
 
 DEFAULT_AUTHOR = "Harsh Vipul Shah"
 DEFAULT_AFFIL = "School of Computer Engineering and Technology, MIT World Peace University, Pune, India"
@@ -287,7 +290,8 @@ def export_paper_pdf(paper: Dict[str, Any]) -> bytes:
     pdf.col = 0
     pdf.col_y = pdf.page_col_top[1]
     fig_map = {f["id"]: f for f in figures}
-    eq_map = {e["id"]: e for e in equations}
+    cached_eqs = {e["id"]: e for e in render_core_equations_b64()}
+    eq_map = {**cached_eqs, **{e["id"]: e for e in equations if e.get("png_b64")}}
     tbl_map = {t["id"]: t for t in tables}
 
     def _embed_eq_group(eq_ids: List[str]) -> None:
@@ -389,7 +393,9 @@ def export_paper_pdf(paper: Dict[str, Any]) -> bytes:
             )
 
     pdf.total_pages_label = str(pdf.page_no())
-    return bytes(pdf.output())
+    raw_pdf = bytes(pdf.output())
+    gc.collect()
+    return raw_pdf
 
 
 def _set_docx_two_columns(doc: Document) -> None:
@@ -453,7 +459,8 @@ def export_paper_docx(paper: Dict[str, Any]) -> bytes:
     _set_docx_two_columns(doc)
 
     fig_map = {f["id"]: f for f in figures}
-    eq_map = {e["id"]: e for e in equations}
+    cached_eqs = {e["id"]: e for e in render_core_equations_b64()}
+    eq_map = {**cached_eqs, **{e["id"]: e for e in equations if e.get("png_b64")}}
     for sec in paper.get("sections", []):
         h = doc.add_heading(sec["title"].upper(), level=1)
         h.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -501,7 +508,9 @@ def export_paper_docx(paper: Dict[str, Any]) -> bytes:
 
     buf = io.BytesIO()
     doc.save(buf)
-    return buf.getvalue()
+    raw_docx = buf.getvalue()
+    gc.collect()
+    return raw_docx
 
 
 def export_runs_csv(runs: List[Dict[str, Any]]) -> bytes:

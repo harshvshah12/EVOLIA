@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import gc
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List
@@ -10,7 +11,7 @@ from ..analytics.discovery import compute_cross_experiment_analyses, run_discove
 from ..analytics.statistics import analyze_experiment_runs
 from ..db.database import DatabaseManager
 from ..experiments.registry import EXPERIMENT_REGISTRY
-from .equations import render_core_equations_b64
+from .equations import CORE_EQUATIONS
 from .explainability import build_five_layer_explainability
 from .figure_renderer import render_all_paper_figures
 
@@ -73,7 +74,9 @@ def generate_research_paper(
     avail_cross = [c for c in cross["comparisons"] if c["status"] == "available"]
     discovery = run_discovery_engine(db)
     figures = render_all_paper_figures(analyses, cross, discovery)
-    equations = render_core_equations_b64()
+    # Store lightweight LaTeX equation metadata in SQLite; PDF/DOCX exports fetch cached high-DPI PNGs on demand.
+    equations = [dict(eq) for eq in CORE_EQUATIONS]
+    gc.collect()
 
     paper_id = f"paper-{uuid.uuid4().hex[:8]}"
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")

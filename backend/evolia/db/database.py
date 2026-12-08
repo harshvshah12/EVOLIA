@@ -681,25 +681,39 @@ class DatabaseManager:
             )
             db.commit()
 
-    def list_research_papers(self) -> List[Dict[str, Any]]:
+    def list_research_papers(self, limit: int = 8) -> List[Dict[str, Any]]:
+        """List recent papers; keep full PNG media on latest draft [0] and strip heavy blobs from older drafts."""
         with self.SessionLocal() as db:
-            rows = db.query(ResearchPaperRow).order_by(ResearchPaperRow.updated_at.desc()).all()
-            return [
-                {
-                    "paper_id": r.paper_id,
-                    "title": r.title,
-                    "status": r.status,
-                    "completeness_score": round(float(r.completeness_score), 3),
-                    "selected_experiments": json.loads(r.selected_experiments_json or "[]"),
-                    "selected_runs": json.loads(r.selected_runs_json or "[]"),
-                    "sections": json.loads(r.sections_json or "[]"),
-                    "quality_checks": json.loads(r.quality_checks_json or "{}"),
-                    "citations": json.loads(r.citations_json or "[]"),
-                    "created_at": r.created_at.isoformat() if r.created_at else None,
-                    "updated_at": r.updated_at.isoformat() if r.updated_at else None,
-                }
-                for r in rows
-            ]
+            rows = (
+                db.query(ResearchPaperRow)
+                .order_by(ResearchPaperRow.updated_at.desc())
+                .limit(limit)
+                .all()
+            )
+            papers: List[Dict[str, Any]] = []
+            for idx, r in enumerate(rows):
+                qc = json.loads(r.quality_checks_json or "{}")
+                # Strip duplicate/heavy PNG blobs from historical drafts so GET /papers stays < 2MB on 512MB containers
+                if isinstance(qc.get("equations"), list):
+                    qc["equations"] = [{k: v for k, v in eq.items() if k != "png_b64"} for eq in qc["equations"]]
+                if idx > 0 and isinstance(qc.get("figures"), list):
+                    qc["figures"] = [{k: v for k, v in fig.items() if k != "png_b64"} for fig in qc["figures"]]
+                papers.append(
+                    {
+                        "paper_id": r.paper_id,
+                        "title": r.title,
+                        "status": r.status,
+                        "completeness_score": round(float(r.completeness_score), 3),
+                        "selected_experiments": json.loads(r.selected_experiments_json or "[]"),
+                        "selected_runs": json.loads(r.selected_runs_json or "[]"),
+                        "sections": json.loads(r.sections_json or "[]") if idx == 0 else [],
+                        "quality_checks": qc,
+                        "citations": json.loads(r.citations_json or "[]") if idx == 0 else [],
+                        "created_at": r.created_at.isoformat() if r.created_at else None,
+                        "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+                    }
+                )
+            return papers
 
     def get_research_paper(self, paper_id: str) -> Optional[Dict[str, Any]]:
         with self.SessionLocal() as db:

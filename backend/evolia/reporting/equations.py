@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import base64
+import gc
 import io
+from functools import lru_cache
 from typing import Any, Dict, List
 
 import matplotlib
@@ -130,10 +132,13 @@ def render_equation_png(latex: str, eq_number: str, dpi: int = 240) -> bytes:
         plt.close(fig)
 
 
-def render_core_equations_b64() -> List[Dict[str, str]]:
-    """Pre-render all 10 core equations cleanly for PDF/DOCX embedding."""
+@lru_cache(maxsize=1)
+def render_core_equations_b64(dpi: int = 160) -> tuple[Dict[str, str], ...]:
+    """Pre-render all 10 core equations once per worker and cache compact PNGs for PDF/DOCX embedding."""
     out: List[Dict[str, str]] = []
     for eq in CORE_EQUATIONS:
-        png = render_equation_png(eq["latex"], eq["number"])
+        png = render_equation_png(eq["latex"], eq["number"], dpi=dpi)
         out.append({**eq, "png_b64": base64.b64encode(png).decode("ascii")})
-    return out
+    plt.close("all")
+    gc.collect()
+    return tuple(out)

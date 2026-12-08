@@ -166,6 +166,8 @@ export const evoliaApi = {
 
   listPapers: () => request<{ papers: any[] }>('/api/observatory/papers'),
 
+  getPaper: (paperId: string) => request<any>(`/api/observatory/papers/${paperId}`),
+
   generatePaper: (payload: { selected_experiments?: string[]; selected_run_ids?: string[]; title?: string; author?: string; affiliation?: string }) =>
     request<any>('/api/observatory/papers/generate', { method: 'POST', body: JSON.stringify(payload) }),
 
