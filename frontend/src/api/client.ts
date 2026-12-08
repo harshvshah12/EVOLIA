@@ -1,9 +1,34 @@
 const API_BASE = ((import.meta as any).env?.VITE_BACKEND_URL || '').replace(/\/$/, '');
+const ADMIN_KEY_STORAGE = 'evolia_admin_key';
+
+export function getOperatorKey(): string {
+  try {
+    return localStorage.getItem(ADMIN_KEY_STORAGE) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setOperatorKey(key: string): void {
+  try {
+    const trimmed = key.trim();
+    if (trimmed) localStorage.setItem(ADMIN_KEY_STORAGE, trimmed);
+    else localStorage.removeItem(ADMIN_KEY_STORAGE);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const opKey = getOperatorKey();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(opKey ? { 'X-EVOLIA-Admin-Key': opKey } : {}),
+    ...((init?.headers as Record<string, string>) || {}),
+  };
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
     ...init,
+    headers,
   });
   if (!res.ok) {
     const text = await res.text();
@@ -17,6 +42,7 @@ export const evoliaApi = {
     status: string;
     mode: string;
     god_mode_enabled: boolean;
+    admin_auth_required?: boolean;
     running: boolean;
     active_world_id: string;
     tick: number;
@@ -24,6 +50,8 @@ export const evoliaApi = {
     gemini_model: string;
     ai_requests_total: number;
   }>('/api/health'),
+
+  authStatus: () => request<{ admin_auth_required: boolean; authorized: boolean }>('/api/auth/status'),
 
   listWorlds: () => request<{ active_world_id: string; running: boolean; worlds: Array<Record<string, any>> }>('/api/worlds'),
 

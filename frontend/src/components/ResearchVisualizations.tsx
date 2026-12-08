@@ -256,7 +256,7 @@ export const ReliabilityCalibrationChart: React.FC<{
 /** Animated Group Comparison Bar Chart with 95% Confidence Interval Whiskers. */
 export const BoxBarComparisonChart: React.FC<{
   title: string;
-  groupStats: Record<string, Record<string, { mean: number; std: number; ci_95_low: number; ci_95_high: number; n: number }>>;
+  groupStats: Record<string, Record<string, { mean: number; std: number; ci_95_low: number | null; ci_95_high: number | null; n: number }>>;
   metricKey: string;
 }> = ({ title, groupStats, metricKey }) => {
   const rows = useMemo(() => {
@@ -271,7 +271,7 @@ export const BoxBarComparisonChart: React.FC<{
   const w = 520;
   const h = 210;
   const pad = { t: 22, r: 18, b: 44, l: 48 };
-  const allVals = rows.flatMap((r) => [r.mean, r.ci_95_low, r.ci_95_high, 0]);
+  const allVals = rows.flatMap((r) => [r.mean, r.ci_95_low ?? r.mean, r.ci_95_high ?? r.mean, 0]);
   const minV = allVals.length ? Math.min(...allVals) : 0;
   const maxV = allVals.length ? Math.max(minV + 1e-4, ...allVals) * 1.08 : 1;
   const sy = (v: number) => h - pad.b - ((v - minV) / Math.max(1e-5, maxV - minV)) * (h - pad.t - pad.b);
@@ -306,8 +306,8 @@ export const BoxBarComparisonChart: React.FC<{
             const cx = pad.l + (i + 0.5) * slotW;
             const baseY = sy(Math.max(minV, 0));
             const topY = sy(r.mean);
-            const yLo = sy(r.ci_95_low);
-            const yHi = sy(r.ci_95_high);
+            const yLo = sy(r.ci_95_low ?? r.mean);
+            const yHi = sy(r.ci_95_high ?? r.mean);
             return (
               <g key={r.group}>
                 <rect

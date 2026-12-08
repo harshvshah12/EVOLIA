@@ -1,6 +1,7 @@
 """Social Relationships and Emergent Symbolic Communication System."""
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -127,6 +128,8 @@ class CommunicationSystem:
     def __init__(self) -> None:
         self.total_signals: int = 0
         self.successful_transfers: int = 0
+        self.deceptive_signals: int = 0
+        self.detected_deceptions: int = 0
         self.active_symbols_used: set[int] = set()
         # Aggregated convention matrix: context -> symbol counts
         self.convention_counts = np.zeros((len(CONTEXT_NAMES), SIGNAL_VOCAB_SIZE), dtype=np.int64)
@@ -156,28 +159,42 @@ class CommunicationSystem:
         context_idx: int,
         listeners: List[Tuple[str, np.ndarray, float]],  # (peer_id, peer_lexicon, imitation_gene)
         rng: np.random.Generator,
+        deception_enabled: bool = False,
+        competitive_intent: bool = False,
+        listener_intel: Optional[Dict[str, float]] = None,
     ) -> Tuple[int, float]:
-        """Emit a symbol for `context_idx`, reinforce shared conventions with listeners, return (symbol, accuracy)."""
-        logits = speaker_lexicon[context_idx]
+        """Emit a symbol for `context_idx` (or misleading symbol when deceptive), reinforce conventions, return (symbol, accuracy)."""
+        is_deceptive = bool(deception_enabled and competitive_intent and rng.random() < 0.42)
+        emit_ctx = int((context_idx + 1 + int(rng.integers(0, len(CONTEXT_NAMES) - 1))) % len(CONTEXT_NAMES)) if is_deceptive else context_idx
+
+        logits = speaker_lexicon[emit_ctx]
         probs = np.exp(logits - np.max(logits))
         probs /= probs.sum()
         symbol = int(rng.choice(SIGNAL_VOCAB_SIZE, p=probs))
 
         self.total_signals += 1
+        if is_deceptive:
+            self.deceptive_signals += 1
         self.active_symbols_used.add(symbol)
+        # Joint empirical count of true context vs emitted symbol captures real ambiguity/noise
         self.convention_counts[context_idx, symbol] += 1
 
         matches = 0
-        for _pid, peer_lex, imit in listeners:
-            # Listener infers context from column `symbol`
+        for pid, peer_lex, imit in listeners:
             inferred_ctx = int(np.argmax(peer_lex[:, symbol]))
+            intel_score = (listener_intel or {}).get(pid, 0.3)
+            if is_deceptive and intel_score > 0.45 and rng.random() < (0.35 + 0.4 * intel_score):
+                # Listener verifies context discrepancy and penalizes speaker symbol link
+                self.detected_deceptions += 1
+                peer_lex[emit_ctx, symbol] = float(np.clip(peer_lex[emit_ctx, symbol] - 0.18, -4.0, 4.0))
+                continue
             if inferred_ctx == context_idx:
                 matches += 1
                 # Positive mutual reinforcement
                 speaker_lexicon[context_idx, symbol] = float(np.clip(speaker_lexicon[context_idx, symbol] + 0.15, -4.0, 4.0))
                 peer_lex[context_idx, symbol] = float(np.clip(peer_lex[context_idx, symbol] + 0.22 * (0.4 + imit), -4.0, 4.0))
-            else:
-                # Social learning alignment toward speaker's signal in this context
+            elif not is_deceptive:
+                # Social learning alignment toward honest speaker's signal
                 peer_lex[context_idx, symbol] = float(np.clip(peer_lex[context_idx, symbol] + 0.14 * (0.3 + imit), -4.0, 4.0))
 
         acc = (matches / len(listeners)) if listeners else 0.0
@@ -191,12 +208,32 @@ class CommunicationSystem:
                 "tick": tick,
                 "speaker_id": speaker_id,
                 "context": CONTEXT_NAMES[context_idx],
+                "emitted_context": CONTEXT_NAMES[emit_ctx],
+                "deceptive": is_deceptive,
                 "symbol": symbol,
                 "listeners": len(listeners),
                 "accuracy": round(acc, 2),
             }
         )
         return symbol, acc
+
+    def mutual_information_bits(self) -> float:
+        """Exact empirical Shannon mutual information I(S; E) in bits from context-symbol contingency table."""
+        counts = self.convention_counts.astype(np.float64)
+        total = float(counts.sum())
+        if total <= 1.0:
+            return 0.0
+        p_joint = counts / total
+        p_ctx = p_joint.sum(axis=1, keepdims=True)
+        p_sym = p_joint.sum(axis=0, keepdims=True)
+        mi = 0.0
+        for i in range(p_joint.shape[0]):
+            for j in range(p_joint.shape[1]):
+                pxy = float(p_joint[i, j])
+                denom = float(p_ctx[i, 0] * p_sym[0, j])
+                if pxy > 1e-12 and denom > 1e-12:
+                    mi += pxy * math.log2(pxy / denom)
+        return float(max(0.0, mi))
 
     def metrics(self) -> Dict[str, Any]:
         total = max(1, self.total_signals)
@@ -209,12 +246,18 @@ class CommunicationSystem:
                 convergence += float(self.convention_counts[i].max() / row_sums[i, 0])
                 valid_rows += 1
         conv_score = (convergence / valid_rows) if valid_rows > 0 else 0.0
+        mi_bits = self.mutual_information_bits()
+        dec_rate = (self.deceptive_signals / total) if self.total_signals > 0 else 0.0
         return {
             "total_signals": self.total_signals,
             "vocabulary_active": len(self.active_symbols_used),
             "vocabulary_capacity": SIGNAL_VOCAB_SIZE,
-            "signal_accuracy": round(self.successful_transfers / total, 4),
+            "signal_accuracy": round(self.successful_transfers / total, 4) if self.total_signals > 0 else 0.0,
             "information_transfer": self.successful_transfers,
+            "mutual_information_ise": round(mi_bits, 4),
+            "deceptive_signals": self.deceptive_signals,
+            "detected_deceptions": self.detected_deceptions,
+            "deception_rate": round(dec_rate, 4),
             "convention_convergence": round(conv_score, 4),
             "convention_matrix": self.convention_counts.tolist(),
             "contexts": list(CONTEXT_NAMES),

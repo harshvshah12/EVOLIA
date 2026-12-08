@@ -564,8 +564,8 @@ class DatabaseManager:
                 for r in rows
             ]
 
-    def cleanup_stale_runs(self, remove_failed: bool = True) -> int:
-        """Remove orphaned queued/running (and optionally failed) run rows left behind by container restarts."""
+    def cleanup_stale_runs(self, remove_failed: bool = False) -> int:
+        """Remove orphaned queued/running run rows left behind by restarts while preserving failed run audit records by default."""
         statuses = ["queued", "running"] + (["failed"] if remove_failed else [])
         with self.SessionLocal() as db:
             stale_ids = [r.run_id for r in db.query(ExperimentRunRow.run_id).filter(ExperimentRunRow.status.in_(statuses)).all()]

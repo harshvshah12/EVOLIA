@@ -98,6 +98,10 @@ class Organism:
     mean_world_model_error: float = 0.35
     last_hazard_pressure: float = 0.0
     rnd_novelty_last: float = 0.0
+    is_founder: bool = False
+    predicted_peer_id: Optional[str] = None
+    predicted_peer_coop: Optional[float] = None
+    peer_prediction_errors: List[float] = field(default_factory=list)
     benchmarks: Dict[str, Any] = field(default_factory=dict)
 
     def update_lifecycle_stage(self) -> None:

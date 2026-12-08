@@ -7,6 +7,7 @@ from typing import Any, Dict, List
 
 import numpy as np
 
+from ..analytics.statistics import _t_crit_95, cohens_d as _pooled_cohens_d, welch_p_value
 from ..intelligence.benchmarks import summarize_population_benchmarks
 from ..intelligence.governance import verify_simulation_invariants
 from .engine import SimulationConfig, SimulationWorld
@@ -195,19 +196,12 @@ def run_controlled_experiment(
             a = variant_arrays[v_primary].get(metric_k)
             b = variant_arrays[v_baseline].get(metric_k)
             if a is not None and b is not None and len(a) > 0 and len(b) > 0:
-                pooled = math.sqrt(
-                    max(
-                        1e-12,
-                        0.5 * ((float(a.var(ddof=1)) if len(a) > 1 else 0.0) + (float(b.var(ddof=1)) if len(b) > 1 else 0.0)),
-                    )
-                )
-                cohens_d = (float(a.mean() - b.mean()) / pooled) if pooled > 1e-6 else 0.0
                 comparisons[metric_k] = {
                     "primary": v_primary,
                     "baseline": v_baseline,
                     "delta_mean": round(float(a.mean() - b.mean()), 4),
-                    "cohens_d": round(cohens_d, 4),
-                    "p_value": _exact_two_sample_p_approx(a, b),
+                    "cohens_d": _pooled_cohens_d(a, b),
+                    "p_value": welch_p_value(a, b),
                 }
 
     all_inv_ok = all(r["invariants_passed"] for r in results)

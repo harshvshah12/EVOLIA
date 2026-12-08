@@ -50,6 +50,8 @@ class ExperienceStep:
     value_est: float = 0.0
     hidden_prev: Optional[np.ndarray] = None
     central_value_est: Optional[float] = None
+    action_biases: Optional[np.ndarray] = None
+    behavior_eps: float = 0.0
 
 
 class EvoliaBrain(nn.Module):
@@ -99,6 +101,10 @@ class EvoliaBrain(nn.Module):
         self.hidden_state: Optional[np.ndarray] = (
             np.zeros(self.hidden_size, dtype=np.float32) if self.policy_mode == "gru_ppo" else None
         )
+        self._last_hidden_prev: Optional[np.ndarray] = None
+        self._last_action_biases: Optional[np.ndarray] = None
+        self._last_behavior_eps: float = 0.0
+        self._last_action_probs: Optional[np.ndarray] = None
         self.learning_updates: int = 0
         self.cumulative_reward: float = 0.0
         self.last_loss: float = 0.0
@@ -180,37 +186,48 @@ class EvoliaBrain(nn.Module):
         rng: Optional[np.random.Generator] = None,
         deterministic: bool = False,
     ) -> Tuple[int, float, float]:
-        """Select action index, old log_prob (for PPO ratio), and estimated state value."""
+        """Select action index, behavior log_prob matching PPO update distribution, and estimated state value."""
         self.ensure_action_dim()
         with torch.no_grad():
             x = torch.from_numpy(obs).float().unsqueeze(0)
-            h_t = (
-                torch.from_numpy(self.hidden_state).float().unsqueeze(0)
-                if (self.policy_mode == "gru_ppo" and self.hidden_state is not None)
+            h_prev_np = (
+                self.hidden_state.copy()
+                if (self.policy_mode == "gru_ppo" and getattr(self, "hidden_state", None) is not None)
                 else None
             )
+            self._last_hidden_prev = h_prev_np
+            h_t = torch.from_numpy(h_prev_np).float().unsqueeze(0) if h_prev_np is not None else None
             logits, value, h_next = self.forward_with_state(x, h_t)
             if h_next is not None:
                 self.hidden_state = h_next.squeeze(0).numpy().astype(np.float32)
 
             logits_np = logits.squeeze(0).numpy()
+            bias_vec = np.zeros(NUM_ACTIONS, dtype=np.float32)
             if action_biases is not None:
-                n = min(len(action_biases), len(logits_np))
-                logits_np[:n] = logits_np[:n] + action_biases[:n]
+                n = min(len(action_biases), NUM_ACTIONS)
+                bias_vec[:n] = action_biases[:n]
+                logits_np = logits_np + bias_vec
+            self._last_action_biases = bias_vec
 
             probs = torch.softmax(torch.from_numpy(logits_np), dim=-1).numpy()
+            probs = probs / max(1e-8, float(probs.sum()))
+            self._last_action_probs = probs.astype(np.float32)
+
+            eff_eps = 0.0
             if deterministic:
                 idx = int(np.argmax(probs))
-            else:
-                if rng is not None and rng.random() < exploration_rate:
+            elif rng is not None:
+                eff_eps = float(np.clip(exploration_rate, 0.0, 0.5))
+                if rng.random() < eff_eps:
                     idx = int(rng.integers(0, NUM_ACTIONS))
-                elif rng is not None:
-                    probs = probs / max(1e-8, float(probs.sum()))
-                    idx = int(rng.choice(NUM_ACTIONS, p=probs))
                 else:
-                    idx = int(np.argmax(probs))
+                    idx = int(rng.choice(NUM_ACTIONS, p=probs))
+            else:
+                idx = int(np.argmax(probs))
 
-            log_prob = float(math.log(max(float(probs[idx]), 1e-8)))
+            self._last_behavior_eps = eff_eps
+            behav_p = (1.0 - eff_eps) * float(probs[idx]) + eff_eps / float(NUM_ACTIONS)
+            log_prob = float(math.log(max(behav_p, 1e-8)))
             return idx, log_prob, float(value.item())
 
     def record_outcome(
@@ -226,6 +243,8 @@ class EvoliaBrain(nn.Module):
         self.avg_reward = 0.92 * self.avg_reward + 0.08 * float(reward)
         if getattr(self, "initial_avg_reward", None) is None and len(self.experience_buffer) >= 4:
             self.initial_avg_reward = float(self.avg_reward)
+        h_prev = getattr(self, "_last_hidden_prev", None)
+        b_vec = getattr(self, "_last_action_biases", None)
         self.experience_buffer.append(
             ExperienceStep(
                 obs=obs.copy(),
@@ -233,8 +252,10 @@ class EvoliaBrain(nn.Module):
                 log_prob=log_prob,
                 reward=float(reward),
                 value_est=float(value_est),
-                hidden_prev=self.hidden_state.copy() if self.hidden_state is not None else None,
+                hidden_prev=h_prev.copy() if h_prev is not None else None,
                 central_value_est=central_value_est,
+                action_biases=b_vec.copy() if b_vec is not None else None,
+                behavior_eps=float(getattr(self, "_last_behavior_eps", 0.0)),
             )
         )
         if len(self.experience_buffer) > 32:
@@ -278,23 +299,36 @@ class EvoliaBrain(nn.Module):
         if adv_t.std() > 1e-5:
             adv_t = (adv_t - adv_t.mean()) / (adv_t.std() + 1e-6)
 
-        h_batch = None
-        if self.policy_mode == "gru_ppo" and batch[0].hidden_prev is not None:
-            h_batch = torch.from_numpy(
-                np.stack(
-                    [
-                        s.hidden_prev if s.hidden_prev is not None else np.zeros(self.hidden_size, dtype=np.float32)
-                        for s in batch
-                    ],
-                    axis=0,
-                )
-            ).float()
+        biases_t = torch.from_numpy(
+            np.stack(
+                [
+                    s.action_biases if getattr(s, "action_biases", None) is not None else np.zeros(NUM_ACTIONS, dtype=np.float32)
+                    for s in batch
+                ],
+                axis=0,
+            )
+        ).float()
+        eps_t = torch.tensor([float(getattr(s, "behavior_eps", 0.0)) for s in batch], dtype=torch.float32).unsqueeze(-1)
 
-        last_loss_val = 0.0
-        approx_kl = 0.0
-        clip_frac = 0.0
-        logits, values, _ = self.forward_with_state(obs_t, h_batch)
-        log_probs = F.log_softmax(logits, dim=-1)
+        if self.policy_mode == "gru_ppo" and self.gru is not None:
+            # Contiguous sequence unrolling (truncated BPTT across trajectory steps)
+            h0 = batch[0].hidden_prev if batch[0].hidden_prev is not None else np.zeros(self.hidden_size, dtype=np.float32)
+            h_cur = torch.from_numpy(h0).float().unsqueeze(0)
+            step_logits = []
+            step_vals = []
+            for t_idx in range(len(batch)):
+                lt, vt, h_cur = self.forward_with_state(obs_t[t_idx : t_idx + 1], h_cur)
+                step_logits.append(lt)
+                step_vals.append(vt)
+            logits = torch.cat(step_logits, dim=0)
+            values = torch.cat(step_vals, dim=0)
+        else:
+            logits, values, _ = self.forward_with_state(obs_t, None)
+
+        effective_logits = logits + biases_t
+        probs_all = F.softmax(effective_logits, dim=-1)
+        behav_probs = (1.0 - eps_t) * probs_all + eps_t / float(NUM_ACTIONS)
+        log_probs = torch.log(torch.clamp(behav_probs, min=1e-8))
         new_lp = log_probs.gather(1, actions_t.unsqueeze(1)).squeeze(1)
 
         ratio = torch.exp(torch.clamp(new_lp - old_lp_t, -4.0, 4.0))
@@ -302,7 +336,8 @@ class EvoliaBrain(nn.Module):
         surr2 = torch.clamp(ratio, 1.0 - self.clip_eps, 1.0 + self.clip_eps) * adv_t
         policy_loss = -torch.min(surr1, surr2).mean()
         value_loss = F.mse_loss(values, returns_t) * 0.5
-        entropy = -(torch.exp(log_probs) * log_probs).sum(dim=-1).mean()
+        pure_log_probs = F.log_softmax(effective_logits, dim=-1)
+        entropy = -(torch.exp(pure_log_probs) * pure_log_probs).sum(dim=-1).mean()
         loss = policy_loss + value_loss - 0.015 * entropy
 
         self.optimizer.zero_grad()

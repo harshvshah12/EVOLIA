@@ -204,13 +204,15 @@ def build_five_layer_explainability(spec: Dict[str, Any], analysis: Dict[str, An
     for c in pairwise[:6]:
         stat_lines.append(
             f"- {c['metric']} ({c['treatment_group']} vs {c['baseline_group']}): "
-            f"{c['treatment_mean']:.4f} vs {c['baseline_mean']:.4f} (Delta={c['delta_mean']:+.4f}, d={c['cohens_d']:.3f}, p={c['p_value']:.4f})"
+            f"{c['treatment_mean']:.4f} vs {c['baseline_mean']:.4f} "
+            f"(Delta={c['delta_mean']:+.4f}, d={c['cohens_d']:.3f}, p_raw={c['p_value']:.4f}, p_holm={c.get('p_adjusted_holm', c['p_value']):.4f})"
         )
     if analysis.get("factorial_2x2"):
         f2 = analysis["factorial_2x2"]
         stat_lines.append(
-            f"- 2x2 Factorial Interaction: Main SM={f2['main_effect_self_model']:+.4f}, "
-            f"Main Em={f2['main_effect_emotion']:+.4f}, Interaction AB={f2['interaction_ab']:+.4f}"
+            f"- 2x2 Factorial Interaction: Main SM={f2['main_effect_self_model']:+.4f} (p={f2.get('main_effect_self_model_p', 1.0):.4f}), "
+            f"Main Em={f2['main_effect_emotion']:+.4f} (p={f2.get('main_effect_emotion_p', 1.0):.4f}), "
+            f"Interaction AB={f2['interaction_ab']:+.4f} (p={f2.get('interaction_p', 1.0):.4f})"
         )
 
     l1 = (

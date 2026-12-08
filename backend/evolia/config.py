@@ -22,14 +22,16 @@ class EvoliaConfig:
     port: int
     cors_origins: tuple[str, ...]
     god_mode_enabled: bool
+    admin_api_key: str
     ai_rate_limit_per_min: int
+    mutating_rate_limit_per_min: int
     is_vercel: bool
 
 
 def load_config() -> EvoliaConfig:
     raw_origins = os.getenv(
         "EVOLIA_CORS_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173",
+        "https://evolia-observatory.vercel.app,http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173",
     )
     origins = tuple(o.strip() for o in raw_origins.split(",") if o.strip())
     is_vercel = os.getenv("VERCEL") == "1"
@@ -51,7 +53,9 @@ def load_config() -> EvoliaConfig:
         port=int(os.getenv("EVOLIA_PORT", "8000")),
         cors_origins=origins,
         god_mode_enabled=os.getenv("EVOLIA_GOD_MODE_ENABLED", "false").lower() == "true",
+        admin_api_key=os.getenv("EVOLIA_ADMIN_KEY", "").strip().strip('"').strip("'"),
         ai_rate_limit_per_min=int(os.getenv("EVOLIA_AI_RATE_LIMIT_PER_MIN", "30")),
+        mutating_rate_limit_per_min=int(os.getenv("EVOLIA_MUTATION_RATE_LIMIT_PER_MIN", "120")),
         is_vercel=is_vercel,
     )
 

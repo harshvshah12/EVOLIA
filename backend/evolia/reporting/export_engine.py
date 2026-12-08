@@ -423,9 +423,11 @@ def export_paper_markdown(paper: Dict[str, Any]) -> bytes:
     qc = paper.get("quality_checks", {})
     author = paper.get("author") or qc.get("author") or DEFAULT_AUTHOR
     affil = paper.get("affiliation") or qc.get("affiliation") or DEFAULT_AFFIL
+    readiness_label = qc.get("readiness_label") or ("RESEARCH-READY MANUSCRIPT" if paper.get("publication_status") == "research_ready" else "DRAFT / EXPLORATORY REPORT")
     lines = [
         f"# {paper['title']}",
         "",
+        f"**Publication Gate:** `{readiness_label}`",
         f"**Author:** {author} ({affil})",
         f"**Paper ID:** `{paper['paper_id']}` | **Status:** `{paper['status']}` | **Completeness:** `{paper['completeness_score']:.3f}`",
         "",
@@ -460,10 +462,11 @@ def export_paper_pdf(paper: Dict[str, Any]) -> bytes:
     pdf.ln(2.0)
     pdf.set_font(pdf.font_family_name, "B", 10.5)
     pdf.cell(full_w, 4.8, pdf._safe_txt(author), align="C", new_x="LMARGIN", new_y="NEXT")
+    readiness_label = qc.get("readiness_label") or ("RESEARCH-READY MANUSCRIPT" if paper.get("publication_status") == "research_ready" else "DRAFT / EXPLORATORY REPORT")
     pdf.set_font(pdf.font_family_name, "I", 8.8)
     pdf.set_text_color(51, 65, 85)
     pdf.cell(full_w, 4.2, pdf._safe_txt(affil), align="C", new_x="LMARGIN", new_y="NEXT")
-    pdf.cell(full_w, 4.0, pdf._safe_txt(f"Email: {email}   |   Manuscript ID: {paper['paper_id']}"), align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(full_w, 4.0, pdf._safe_txt(f"Email: {email}   |   Manuscript ID: {paper['paper_id']}   |   Gate: {readiness_label}"), align="C", new_x="LMARGIN", new_y="NEXT")
     pdf.set_text_color(15, 23, 42)
     pdf.ln(2.8)
 
@@ -707,7 +710,8 @@ def export_paper_docx(paper: Dict[str, Any]) -> bytes:
     ar = a_p.add_run(f"{author}\n")
     ar.bold = True
     ar.font.size = Pt(10.5)
-    af = a_p.add_run(f"{affil}\n{email} | Manuscript ID: {paper['paper_id']}")
+    readiness_label = qc.get("readiness_label") or ("RESEARCH-READY MANUSCRIPT" if paper.get("publication_status") == "research_ready" else "DRAFT / EXPLORATORY REPORT")
+    af = a_p.add_run(f"{affil}\n{email} | Manuscript ID: {paper['paper_id']} | Gate: {readiness_label}")
     af.italic = True
     af.font.size = Pt(9.2)
 

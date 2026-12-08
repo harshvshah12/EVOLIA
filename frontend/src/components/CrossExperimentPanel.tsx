@@ -32,15 +32,16 @@ export const CrossExperimentPanel: React.FC = () => {
     (f: any) => statusFilter === 'ALL' || f.status === statusFilter
   );
 
-  // Build 3D cross-domain correlation manifold across active comparisons
+  // Build 3D cross-domain statistical manifold using 3 genuinely independent dimensions
   const manifoldPoints: Scatter3DPoint[] = useMemo(() => {
     const pts: Scatter3DPoint[] = [];
     for (const c of crossData?.comparisons || []) {
-      if (c.status !== 'available' || !c.stats) continue;
+      if (c.status !== 'available' || !c.stats || c.stats.pearson_r === null || c.stats.pearson_r === undefined) continue;
+      const pEff = Number(c.stats.p_adjusted_holm ?? c.stats.p_value ?? 1);
       pts.push({
-        x: Number(c.stats.pearson_r ?? 0),
-        y: Number(c.stats.r_squared ?? 0),
-        z: 1 - Math.min(1, Number(c.stats.p_value ?? 1)),
+        x: Number(c.stats.pearson_r),
+        y: Number((-Math.log10(Math.max(1e-6, pEff))).toFixed(3)),
+        z: Number(c.stats.n ?? c.runs_count ?? 0),
         group: c.title.slice(0, 22),
       });
     }
@@ -84,7 +85,15 @@ export const CrossExperimentPanel: React.FC = () => {
         />
       </div>
 
-      {/* Full-Width Obsidian-Style Animated Discovery Graph */}
+      {/* Full-Width Exploratory Evidence Map (Animated Discovery Graph) */}
+      {discovery?.explanatory_disclaimer && (
+        <div className="rounded-lg bg-[#14171F] border border-[#2A303D] px-4 py-2.5 text-xs text-slate-300 flex items-center justify-between gap-3">
+          <span>
+            <strong className="text-cyan-300">Exploratory Evidence Map:</strong>{' '}
+            {discovery.explanatory_disclaimer}
+          </span>
+        </div>
+      )}
       <DiscoveryNetworkGraph
         nodes={discovery?.graph?.nodes || []}
         edges={discovery?.graph?.edges || []}
@@ -94,10 +103,10 @@ export const CrossExperimentPanel: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-6">
           <Scatter3DPlot
-            title="3D Cross-Comparison Statistical Manifold (r vs R² vs 1-p)"
+            title="3D Independent Statistical Manifold (r vs -log10(p_Holm) vs Sample n)"
             xLabel="Pearson r"
-            yLabel="R² Fit"
-            zLabel="1 - p Sig"
+            yLabel="-log10(p_Holm)"
+            zLabel="Sample Runs (n)"
             points={manifoldPoints}
           />
         </div>

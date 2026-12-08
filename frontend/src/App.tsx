@@ -18,6 +18,7 @@ import {
   Globe2,
   Hammer,
   HeartHandshake,
+  KeyRound,
   Menu,
   Microscope,
   Pause,
@@ -31,7 +32,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { connectWorldSocket, evoliaApi } from './api/client';
+import { connectWorldSocket, evoliaApi, getOperatorKey, setOperatorKey } from './api/client';
 import { AiObservationConsole } from './components/AiConsoleView';
 import { ArchitectureGuidePanel } from './components/ArchitectureGuidePanel';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
@@ -131,6 +132,7 @@ export function App() {
   const [snapshotNotice, setSnapshotNotice] = useState<string | null>(null);
   const [godMode, setGodMode] = useState(false);
   const [adaptiveSpeed, setAdaptiveSpeed] = useState(true);
+  const [hasOpKey, setHasOpKey] = useState(() => Boolean(getOperatorKey()));
 
   const syncTerrainIfChanged = useCallback((nextVersion?: number) => {
     if (nextVersion && nextVersion !== terrainVersionRef.current) {
@@ -278,10 +280,31 @@ export function App() {
     setTimeout(() => setSnapshotNotice(null), 3000);
   };
 
+  const promptOperatorKey = (reason?: string) => {
+    const val = window.prompt(
+      reason || 'Enter EVOLIA Operator Key (X-EVOLIA-Admin-Key) to authorize administrative writes:',
+      getOperatorKey(),
+    );
+    if (val !== null) {
+      setOperatorKey(val);
+      setHasOpKey(Boolean(val.trim()));
+    }
+  };
+
   const handleToggleGodMode = async () => {
     const next = !godMode;
-    const res = await evoliaApi.unlockGodMode(next);
-    setGodMode(res.god_mode_enabled);
+    try {
+      const res = await evoliaApi.unlockGodMode(next);
+      setGodMode(res.god_mode_enabled);
+    } catch (err: any) {
+      const msg = String(err?.message || err || '');
+      if (msg.includes('401') || msg.includes('403') || msg.toLowerCase().includes('operator')) {
+        promptOperatorKey('Operator credentials required to unlock God Mode:');
+      } else {
+        setSnapshotNotice(msg.slice(0, 80));
+        setTimeout(() => setSnapshotNotice(null), 3500);
+      }
+    }
   };
 
   const handleSpeedChange = async (tps: number, adaptive?: boolean) => {
@@ -472,6 +495,21 @@ export function App() {
                 );
               })}
             </div>
+
+            {health?.admin_auth_required && (
+              <button
+                onClick={() => promptOperatorKey()}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1 border transition-colors ${
+                  hasOpKey
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                    : 'bg-[#1F232B] border-[#2A2F3A] text-slate-300 hover:border-cyan-400'
+                }`}
+                title="Configure Operator Credentials (X-EVOLIA-Admin-Key)"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                {hasOpKey ? 'Op Key Set' : 'Operator Key'}
+              </button>
+            )}
 
             <button
               onClick={handleToggleGodMode}

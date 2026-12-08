@@ -332,8 +332,22 @@ export const ResearchReportsPanel: React.FC<{ initialExperimentKey?: string | nu
           <div className="rounded-xl bg-[#181B21] border border-[#262B35] p-5 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#262B35] pb-4">
               <div>
-                <div className="text-[11px] uppercase tracking-wider text-cyan-400 font-medium">
-                  IEEE Manuscript · {activePaper.paper_id} · {activePaper.status} · Archival Two-Column Format
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] uppercase tracking-wider text-cyan-400 font-medium">
+                    IEEE Manuscript · {activePaper.paper_id} · Archival Two-Column Format
+                  </span>
+                  <span
+                    className={`text-[10px] font-mono-num uppercase tracking-wider px-2 py-0.5 rounded border ${
+                      activePaper.publication_status === 'research_ready'
+                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                        : 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                    }`}
+                  >
+                    {activePaper.quality_checks?.readiness_label ||
+                      (activePaper.publication_status === 'research_ready'
+                        ? 'RESEARCH-READY MANUSCRIPT'
+                        : 'DRAFT / EXPLORATORY REPORT')}
+                  </span>
                 </div>
                 <h1 className="text-lg font-semibold text-slate-100 mt-0.5">{activePaper.title}</h1>
                 <div className="text-xs text-slate-300 mt-1">

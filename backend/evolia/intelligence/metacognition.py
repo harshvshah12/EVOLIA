@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Deque, Dict, List
+from typing import Any, Deque, Dict, List, Optional
 
 import numpy as np
 
@@ -58,15 +58,15 @@ class MetacognitionState:
         elif outcome > 0.5 and confidence < 0.35:
             self.underconfident_misses += 1
 
-    def brier_score(self) -> float:
+    def brier_score(self) -> Optional[float]:
         if not self.records:
-            return 0.25
+            return None
         arr = np.array(self.records, dtype=np.float64)
         return float(np.mean((arr[:, 0] - arr[:, 1]) ** 2))
 
-    def ece_and_bins(self, n_bins: int = 10) -> tuple[float, List[Dict[str, Any]]]:
+    def ece_and_bins(self, n_bins: int = 10) -> tuple[Optional[float], List[Dict[str, Any]]]:
         if not self.records:
-            return 0.0, []
+            return None, []
         confs = np.array([r[0] for r in self.records], dtype=np.float64)
         accs = np.array([r[1] for r in self.records], dtype=np.float64)
         total = len(confs)
@@ -91,26 +91,28 @@ class MetacognitionState:
                 )
         return float(ece), bins
 
-    def meta_d_prime(self) -> float:
+    def meta_d_prime(self) -> Optional[float]:
         """Type-2 sensitivity proxy separating confidence on successful vs failed actions."""
         if len(self.records) < 4:
-            return 0.0
+            return None
         pos = [c for c, y in self.records if y > 0.5]
         neg = [c for c, y in self.records if y <= 0.5]
         if not pos or not neg:
-            return 0.0
+            return None
         mu_pos, mu_neg = float(np.mean(pos)), float(np.mean(neg))
         var_pool = 0.5 * (float(np.var(pos)) + float(np.var(neg))) + 1e-4
         return float(np.clip((mu_pos - mu_neg) / np.sqrt(var_pool), -3.0, 3.0))
 
     def to_dict(self) -> Dict[str, Any]:
         ece, bins = self.ece_and_bins()
+        brier = self.brier_score()
+        md = self.meta_d_prime()
         return {
             "mode": self.mode,
             "last_confidence": round(self.last_confidence, 4),
-            "brier_score": round(self.brier_score(), 4),
-            "ece": round(ece, 4),
-            "meta_d_prime": round(self.meta_d_prime(), 4),
+            "brier_score": round(brier, 4) if brier is not None else None,
+            "ece": round(ece, 4) if ece is not None else None,
+            "meta_d_prime": round(md, 4) if md is not None else None,
             "info_seeking_count": self.info_seeking_count,
             "overconfident_errors": self.overconfident_errors,
             "underconfident_misses": self.underconfident_misses,

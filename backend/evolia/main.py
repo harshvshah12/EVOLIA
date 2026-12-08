@@ -19,11 +19,15 @@ try:
 except Exception:
     pass
 
-from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+
+import hmac
+import os
+from collections import deque
 
 from .ai.gemini_console import GeminiObservationService
 from .analytics.discovery import compute_cross_experiment_analyses, run_discovery_engine
@@ -56,6 +60,63 @@ god_mode_unlocked: bool = CONFIG.god_mode_enabled
 _manual_step_lock = threading.Lock()
 _report_lock = threading.Lock()
 _last_step_ts: float = 0.0
+_rate_lock = threading.Lock()
+_rate_buckets: Dict[str, deque] = {}
+
+
+def _effective_admin_key() -> str:
+    return os.getenv("EVOLIA_ADMIN_KEY", CONFIG.admin_api_key).strip().strip('"').strip("'")
+
+
+def _auth_is_enforced() -> bool:
+    if _effective_admin_key():
+        return True
+    if os.getenv("EVOLIA_REQUIRE_AUTH", "false").lower() == "true":
+        return True
+    if os.getenv("RAILWAY_ENVIRONMENT") or os.getenv("VERCEL") == "1":
+        return True
+    return False
+
+
+def _enforce_rate_limit(request: Request, bucket: str, max_per_min: int) -> None:
+    ip = (request.client.host if request.client else "unknown") or "unknown"
+    key = f"{bucket}:{ip}"
+    now = time.monotonic()
+    with _rate_lock:
+        dq = _rate_buckets.setdefault(key, deque())
+        while dq and (now - dq[0]) > 60.0:
+            dq.popleft()
+        if len(dq) >= max(1, max_per_min):
+            raise HTTPException(status_code=429, detail=f"Rate limit exceeded for {bucket}. Retry shortly.")
+        dq.append(now)
+
+
+def require_operator(
+    request: Request,
+    x_evolia_admin_key: Optional[str] = Header(default=None, alias="X-EVOLIA-Admin-Key"),
+    authorization: Optional[str] = Header(default=None),
+) -> None:
+    """Protect mutating and compute-intensive endpoints via server secret + rate limiting."""
+    _enforce_rate_limit(request, "mutating", CONFIG.mutating_rate_limit_per_min)
+    if not _auth_is_enforced():
+        return
+    expected = _effective_admin_key()
+    if not expected:
+        raise HTTPException(
+            status_code=403,
+            detail="Administrative writes disabled in this deployment: configure EVOLIA_ADMIN_KEY on server.",
+        )
+    token = (x_evolia_admin_key or "").strip()
+    if not token and authorization and authorization.lower().startswith("bearer "):
+        token = authorization[7:].strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="Operator credentials required (X-EVOLIA-Admin-Key).")
+    if not hmac.compare_digest(token, expected):
+        raise HTTPException(status_code=403, detail="Invalid operator credentials.")
+
+
+def require_heavy_rate_limit(request: Request) -> None:
+    _enforce_rate_limit(request, "heavy_compute", 20)
 
 
 def _trim_heap() -> None:
@@ -86,10 +147,10 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=list(CONFIG.cors_origins) + ["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=list(CONFIG.cors_origins),
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-EVOLIA-Admin-Key"],
 )
 
 
@@ -158,6 +219,7 @@ def health_check() -> Dict[str, Any]:
         "status": "ok",
         "mode": "god_mode" if god_mode_unlocked else "observer_mode",
         "god_mode_enabled": god_mode_unlocked,
+        "admin_auth_required": _auth_is_enforced(),
         "running": sim_manager.running,
         "active_world_id": world.world_id,
         "tick": world.tick,
@@ -165,6 +227,20 @@ def health_check() -> Dict[str, Any]:
         "gemini_model": CONFIG.gemini_model,
         "ai_requests_total": ai_console.limiter.total_requests,
     }
+
+
+@app.get("/api/auth/status")
+def auth_status(
+    x_evolia_admin_key: Optional[str] = Header(default=None, alias="X-EVOLIA-Admin-Key"),
+    authorization: Optional[str] = Header(default=None),
+) -> Dict[str, Any]:
+    enforced = _auth_is_enforced()
+    expected = _effective_admin_key()
+    token = (x_evolia_admin_key or "").strip()
+    if not token and authorization and authorization.lower().startswith("bearer "):
+        token = authorization[7:].strip()
+    authorized = (not enforced) or (bool(expected) and bool(token) and hmac.compare_digest(token, expected))
+    return {"admin_auth_required": enforced, "authorized": authorized}
 
 
 # ---------- Universe & Simulation Controls ----------
@@ -180,7 +256,7 @@ def list_worlds() -> Dict[str, Any]:
     }
 
 
-@app.post("/api/worlds")
+@app.post("/api/worlds", dependencies=[Depends(require_operator)])
 def create_world(req: CreateWorldRequest) -> Dict[str, Any]:
     world = sim_manager.create_world(
         name=req.name,
@@ -200,7 +276,7 @@ def create_world(req: CreateWorldRequest) -> Dict[str, Any]:
     }
 
 
-@app.post("/api/worlds/{world_id}/activate")
+@app.post("/api/worlds/{world_id}/activate", dependencies=[Depends(require_operator)])
 def activate_world(world_id: str) -> Dict[str, Any]:
     try:
         world = sim_manager.switch_world(world_id)
@@ -234,19 +310,19 @@ def get_current_world() -> Dict[str, Any]:
     }
 
 
-@app.post("/api/simulation/pause")
+@app.post("/api/simulation/pause", dependencies=[Depends(require_operator)])
 def pause_sim() -> Dict[str, Any]:
     sim_manager.pause()
     return {"running": sim_manager.running, "tick": sim_manager.get_active_world().tick}
 
 
-@app.post("/api/simulation/resume")
+@app.post("/api/simulation/resume", dependencies=[Depends(require_operator)])
 def resume_sim() -> Dict[str, Any]:
     sim_manager.start()
     return {"running": sim_manager.running, "tick": sim_manager.get_active_world().tick}
 
 
-@app.post("/api/simulation/step")
+@app.post("/api/simulation/step", dependencies=[Depends(require_operator)])
 def step_sim(req: StepRequest) -> Dict[str, Any]:
     global _last_step_ts
     world = sim_manager.get_active_world()
@@ -275,7 +351,7 @@ def step_sim(req: StepRequest) -> Dict[str, Any]:
     }
 
 
-@app.post("/api/simulation/speed")
+@app.post("/api/simulation/speed", dependencies=[Depends(require_operator)])
 def set_speed(req: SpeedUpdateRequest) -> Dict[str, Any]:
     world = sim_manager.get_active_world()
     world.config.ticks_per_second = req.ticks_per_second
@@ -284,7 +360,7 @@ def set_speed(req: SpeedUpdateRequest) -> Dict[str, Any]:
     return {"ticks_per_second": world.config.ticks_per_second, "adaptive_speed": getattr(world.config, "adaptive_speed", True)}
 
 
-@app.post("/api/prayers/{prayer_id}/answer")
+@app.post("/api/prayers/{prayer_id}/answer", dependencies=[Depends(require_operator)])
 def answer_prayer(prayer_id: str, req: PrayerAnswerRequest) -> Dict[str, Any]:
     world = sim_manager.get_active_world()
     prayers = getattr(world, "prayers_log", [])
@@ -312,7 +388,7 @@ def answer_prayer(prayer_id: str, req: PrayerAnswerRequest) -> Dict[str, Any]:
     return {"status": req.decision, "prayer": target_prayer, "result": res, "frame": world.live_frame_payload()}
 
 
-@app.post("/api/simulation/snapshot")
+@app.post("/api/simulation/snapshot", dependencies=[Depends(require_operator)])
 def take_snapshot() -> Dict[str, Any]:
     world = sim_manager.get_active_world()
     snap_id = sim_manager.persist_world(world)
@@ -325,7 +401,7 @@ def list_snapshots() -> Dict[str, Any]:
     return {"world_id": world.world_id, "snapshots": db.list_snapshots(world.world_id)}
 
 
-@app.post("/api/simulation/restore/{snapshot_id}")
+@app.post("/api/simulation/restore/{snapshot_id}", dependencies=[Depends(require_operator)])
 def restore_snapshot(snapshot_id: str) -> Dict[str, Any]:
     try:
         world = sim_manager.restore_snapshot(snapshot_id)
@@ -455,14 +531,14 @@ def intelligence_overview() -> Dict[str, Any]:
     return ov
 
 
-@app.post("/api/intelligence/checkpoint")
+@app.post("/api/intelligence/checkpoint", dependencies=[Depends(require_operator)])
 def create_model_checkpoint(label: str = Query(default="manual")) -> Dict[str, Any]:
     world = sim_manager.get_active_world()
     ckpt = world.governance.create_checkpoint(world, label=label)
     return {"status": "saved", "checkpoint": ckpt, "checkpoints": world.governance.list_checkpoints()}
 
 
-@app.post("/api/intelligence/rollback/{checkpoint_id}")
+@app.post("/api/intelligence/rollback/{checkpoint_id}", dependencies=[Depends(require_operator)])
 def rollback_model_checkpoint(checkpoint_id: str) -> Dict[str, Any]:
     world = sim_manager.get_active_world()
     try:
@@ -482,7 +558,7 @@ def list_experiments() -> Dict[str, Any]:
     }
 
 
-@app.post("/api/experiments/run")
+@app.post("/api/experiments/run", dependencies=[Depends(require_operator), Depends(require_heavy_rate_limit)])
 def run_experiment(req: ExperimentRunRequest) -> Dict[str, Any]:
     try:
         res = run_controlled_experiment(
@@ -518,16 +594,20 @@ async def ai_ask(req: AiAskRequest) -> Dict[str, Any]:
 
 # ---------- Extensible Observer / God Mode Gate ----------
 
-@app.post("/api/god-mode/unlock")
+@app.post("/api/god-mode/unlock", dependencies=[Depends(require_operator)])
 def toggle_god_mode(req: GodModeUnlockRequest) -> Dict[str, Any]:
     global god_mode_unlocked
     if req.unlocked and not req.confirm:
         raise HTTPException(status_code=400, detail="Explicit confirmation required to unlock God Mode.")
+    if req.unlocked and _auth_is_enforced():
+        # Operator key already verified by require_operator; optionally forbid unlock if EVOLIA_GOD_MODE_DISABLED=true
+        if os.getenv("EVOLIA_GOD_MODE_DISABLED", "false").lower() == "true":
+            raise HTTPException(status_code=403, detail="God Mode is disabled by server policy.")
     god_mode_unlocked = req.unlocked
     return {"god_mode_enabled": god_mode_unlocked, "mode": "god_mode" if god_mode_unlocked else "observer_mode"}
 
 
-@app.post("/api/god-mode/intervene")
+@app.post("/api/god-mode/intervene", dependencies=[Depends(require_operator)])
 def god_mode_intervene(req: GodModeInterventionRequest) -> Dict[str, Any]:
     if not god_mode_unlocked:
         raise HTTPException(
@@ -543,7 +623,7 @@ def god_mode_intervene(req: GodModeInterventionRequest) -> Dict[str, Any]:
     return {"status": "executed", "action": req.action, "result": res, "frame": world.live_frame_payload()}
 
 
-@app.post("/api/god-mode/command")
+@app.post("/api/god-mode/command", dependencies=[Depends(require_operator)])
 async def god_mode_command(req: GodModeCommandRequest) -> Dict[str, Any]:
     if not god_mode_unlocked:
         raise HTTPException(
@@ -658,7 +738,7 @@ def get_observatory_experiment_detail(experiment_key: str) -> Dict[str, Any]:
     }
 
 
-@app.post("/api/observatory/experiments/run")
+@app.post("/api/observatory/experiments/run", dependencies=[Depends(require_operator), Depends(require_heavy_rate_limit)])
 def start_observatory_batch(req: ObservatoryBatchRequest) -> Dict[str, Any]:
     try:
         return EXPERIMENT_RUNNER.start_batch(
@@ -673,7 +753,7 @@ def start_observatory_batch(req: ObservatoryBatchRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-@app.post("/api/observatory/run-all")
+@app.post("/api/observatory/run-all", dependencies=[Depends(require_operator), Depends(require_heavy_rate_limit)])
 def run_all_observatory_experiments(req: ObservatoryRunAllRequest) -> Dict[str, Any]:
     return EXPERIMENT_RUNNER.start_all_suite(
         db=db,
@@ -684,10 +764,10 @@ def run_all_observatory_experiments(req: ObservatoryRunAllRequest) -> Dict[str, 
     )
 
 
-@app.post("/api/observatory/cleanup")
-def cleanup_stale_observatory_runs(remove_failed: bool = True) -> Dict[str, Any]:
+@app.post("/api/observatory/cleanup", dependencies=[Depends(require_operator)])
+def cleanup_stale_observatory_runs(remove_failed: bool = False) -> Dict[str, Any]:
     deleted = db.cleanup_stale_runs(remove_failed=remove_failed)
-    return {"deleted_runs": deleted}
+    return {"deleted_runs": deleted, "failed_runs_preserved": not remove_failed}
 
 
 @app.get("/api/observatory/batches/{batch_id}")
@@ -698,7 +778,7 @@ def get_observatory_batch_status(batch_id: str) -> Dict[str, Any]:
     return st
 
 
-@app.post("/api/observatory/batches/{batch_id}/cancel")
+@app.post("/api/observatory/batches/{batch_id}/cancel", dependencies=[Depends(require_operator)])
 def cancel_observatory_batch(batch_id: str) -> Dict[str, Any]:
     ok = EXPERIMENT_RUNNER.cancel_batch(batch_id)
     if not ok:
@@ -763,7 +843,7 @@ def get_observatory_paper(paper_id: str) -> Dict[str, Any]:
     return paper
 
 
-@app.post("/api/observatory/papers/generate")
+@app.post("/api/observatory/papers/generate", dependencies=[Depends(require_operator), Depends(require_heavy_rate_limit)])
 def create_research_paper(req: PaperGenerateRequest) -> Dict[str, Any]:
     with _report_lock:
         was_running = sim_manager.running
@@ -786,7 +866,7 @@ def create_research_paper(req: PaperGenerateRequest) -> Dict[str, Any]:
                 sim_manager.start()
 
 
-@app.put("/api/observatory/papers/{paper_id}/sections")
+@app.put("/api/observatory/papers/{paper_id}/sections", dependencies=[Depends(require_operator)])
 def update_paper_section(paper_id: str, req: PaperSectionUpdateRequest) -> Dict[str, Any]:
     paper = db.get_research_paper(paper_id)
     if paper is None:

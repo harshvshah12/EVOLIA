@@ -167,6 +167,8 @@ class SimulationWorld:
         self.total_births = 0
         self.total_deaths = 0
         self.initial_pop_created = self.config.initial_population
+        self.initial_cohort_ids: set[str] = set()
+        self.peer_prediction_errors: List[float] = []
         self.last_tick_ms = 0.0
         self.species_hubs: Dict[str, SpeciesCognitiveHub] = {}
         self.map_elites = MAPElitesArchive()
@@ -319,7 +321,10 @@ class SimulationWorld:
                 metacognition=MetacognitionState(mode=getattr(self.config, "metacognition_mode", "active_control")),
                 energy=float(self.rng.uniform(58.0, 82.0)),
                 health=100.0,
+                is_founder=(tick == 0 and event_tag == "genesis"),
             )
+            if org.is_founder:
+                self.initial_cohort_ids.add(org.organism_id)
             org.compute_metrics()
             org.add_lifetime_event(tick, "birth", f"{birth_label} organism spawned in {ID_TO_BIOME[int(self.terrain.biome[int(org.y), int(org.x)])]}")
             self.organisms[oid] = org
@@ -621,20 +626,48 @@ class SimulationWorld:
             if near_temple:
                 action_bias[16] += 1.45  # worship at shrine
             explore_eps = org.emotions.exploration_modifier() * (0.5 + 0.5 * org.genome.genes["exploration_tendency"])
-            org_conf = org.metacognition.estimate_confidence(
-                None,
-                org.self_model.uncertainty,
-                org.energy / org.max_energy,
-            )
             if org.metacognition.should_seek_information(org.self_model.uncertainty, hazard_dmg):
                 action_bias[1] += 0.90  # explore
                 action_bias[2] += 0.55  # search
+
+            # Theory-of-Mind tracking: evaluate previous peer action prediction before next action selection
+            if getattr(org, "predicted_peer_id", None) and getattr(org, "predicted_peer_coop", None) is not None:
+                prev_peer = self.organisms.get(org.predicted_peer_id)
+                if prev_peer is not None and prev_peer.alive:
+                    actual_coop = 1.0 if prev_peer.last_action in ("cooperate", "trade", "communicate", "construct") else 0.0
+                    p_err = abs(float(org.predicted_peer_coop) - actual_coop)
+                    org.peer_prediction_errors.append(p_err)
+                    if len(org.peer_prediction_errors) > 40:
+                        org.peer_prediction_errors.pop(0)
+                    if not hasattr(self, "peer_prediction_errors"):
+                        self.peer_prediction_errors = []
+                    self.peer_prediction_errors.append(p_err)
+                    if len(self.peer_prediction_errors) > 500:
+                        self.peer_prediction_errors.pop(0)
+
+            if nearest_peer is not None:
+                p_edge = self.relationships.get_edge(org.organism_id, nearest_peer.organism_id)
+                t_val = p_edge.trust if p_edge else 0.0
+                # GAT-enhanced prediction uses social_ctx when policy_mode == "mappo" else scalar trust baseline
+                ctx_signal = float(social_ctx[0]) * 0.6 if getattr(org.brain, "policy_mode", "ppo_sparse") == "mappo" else 0.0
+                p_coop = 1.0 / (1.0 + math.exp(-max(-6.0, min(6.0, 1.8 * t_val + ctx_signal))))
+                org.predicted_peer_id = nearest_peer.organism_id
+                org.predicted_peer_coop = p_coop
+            else:
+                org.predicted_peer_id = None
+                org.predicted_peer_coop = None
+
             val_est = 0.0
             if getattr(org, "forced_action", None) in ACTIONS:
                 from ..intelligence.brain import ACTION_TO_IDX
                 act_idx = ACTION_TO_IDX[org.forced_action]
                 log_prob = -0.1
                 org.forced_action = None
+                org_conf = org.metacognition.estimate_confidence(
+                    None,
+                    org.self_model.uncertainty,
+                    org.energy / org.max_energy,
+                )
             else:
                 act_idx, log_prob, val_est = org.brain.select_action(
                     obs,
@@ -642,6 +675,11 @@ class SimulationWorld:
                     exploration_rate=explore_eps if self.config.learning_enabled else 0.04,
                     rng=self.rng,
                     deterministic=not self.config.learning_enabled and self.rng.random() > 0.1,
+                )
+                org_conf = org.metacognition.estimate_confidence(
+                    getattr(org.brain, "_last_action_probs", None),
+                    org.self_model.uncertainty,
+                    org.energy / org.max_energy,
                 )
             action_name = ACTIONS[act_idx]
             org.last_action = action_name
@@ -780,8 +818,22 @@ class SimulationWorld:
                         (nb.organism_id, nb.lexicon, nb.genome.genes["imitation_tendency"])
                         for nb in neighbors[:5]
                     ]
+                    listener_intel = {nb.organism_id: float(nb.intelligence_score) for nb in neighbors[:5]}
+                    comp_intent = bool(
+                        self.config.scarcity_factor < 0.85
+                        or org.genome.genes["aggression_tendency"] > 0.60
+                        or (nearest_peer is not None and self.relationships.trust_between(org.organism_id, nearest_peer.organism_id) < -0.1)
+                    )
                     sym, acc = self.comms.emit_and_receive(
-                        self.tick, org.organism_id, org.lexicon, ctx, listeners, self.rng
+                        self.tick,
+                        org.organism_id,
+                        org.lexicon,
+                        ctx,
+                        listeners,
+                        self.rng,
+                        deception_enabled=getattr(self.config, "deception_enabled", True),
+                        competitive_intent=comp_intent,
+                        listener_intel=listener_intel,
                     )
                     org.last_signal = sym
                     org.last_signal_tick = self.tick
@@ -1017,7 +1069,7 @@ class SimulationWorld:
                             health=100.0,
                             known_blueprints=(
                                 list(org.known_blueprints[:6])
-                                if (self.config.social_learning_enabled and getattr(self.config, "cultural_transmission", True))
+                                if getattr(self.config, "cultural_transmission", True)
                                 else []
                             ),
                         )

@@ -70,9 +70,20 @@ def generate_research_paper(
         analyses[spec["key"]] = an
         explainabilities[spec["key"]] = build_five_layer_explainability(spec, an, exp_runs)
 
-    cross = compute_cross_experiment_analyses(db)
+    selected_run_id_set = {r["run_id"] for r in completed}
+    selected_exp_set = {e["key"] for e in target_specs}
+    cross = compute_cross_experiment_analyses(
+        db,
+        allowed_run_ids=selected_run_id_set,
+        allowed_experiments=selected_exp_set if selected_experiments else None,
+    )
     avail_cross = [c for c in cross["comparisons"] if c["status"] == "available"]
-    discovery = run_discovery_engine(db)
+    discovery = run_discovery_engine(
+        db,
+        allowed_run_ids=selected_run_id_set,
+        allowed_experiments=selected_exp_set if selected_experiments else None,
+        persist_findings=False,
+    )
     figures = render_all_paper_figures(analyses, cross, discovery)
     # Store lightweight LaTeX equation metadata in SQLite; PDF/DOCX exports fetch cached high-DPI PNGs on demand.
     equations = [dict(eq) for eq in CORE_EQUATIONS]
@@ -90,27 +101,77 @@ def generate_research_paper(
     n_total_runs = len(completed)
     n_exps_with_data = len(executed_specs)
     coverage_ratio = n_exps_with_data / max(1, len(target_specs))
-    min_seeds_ok = all(
-        all(stats[next(iter(stats))]["n"] >= 2 for stats in analyses[k]["group_stats"].values() if stats)
-        for k in analyses
-        if analyses[k]["group_stats"]
-    ) if analyses else False
-    invariants_all = all(bool((r.get("summary") or {}).get("invariants_passed", True)) for r in completed)
+    min_seeds_ok = (
+        all(
+            min(analyses[k]["unique_seed_groups"].values(), default=0) >= 3
+            for k in analyses
+            if analyses[k].get("unique_seed_groups")
+        )
+        if analyses
+        else False
+    )
+    unverified_invariants = sum(1 for r in completed if (r.get("summary") or {}).get("invariants_passed") is not True)
+    invariants_all = bool(completed) and (unverified_invariants == 0)
+    v2_metrics_verified = bool(completed) and all(
+        (r.get("summary") or {}).get("metric_version") == "2.0" for r in completed
+    )
+    confirmatory_keys = {e["key"] for e in executed_specs if e.get("evidence_tier") == "confirmatory"}
+    confirmatory_seeds_ok = bool(confirmatory_keys) and all(
+        min(analyses[k]["unique_seed_groups"].values(), default=0) >= 3
+        for k in confirmatory_keys
+        if k in analyses
+    )
+    readiness_checks = {
+        "has_completed_runs": n_total_runs > 0,
+        "complete_experiment_coverage": len(missing_specs) == 0,
+        "confirmatory_min_seeds_3": confirmatory_seeds_ok,
+        "v2_metrics_verified": v2_metrics_verified,
+        "all_invariants_explicitly_passed": invariants_all,
+    }
+    publication_status = "research_ready" if all(readiness_checks.values()) else "draft_exploratory_report"
+    readiness_label = "RESEARCH-READY MANUSCRIPT" if publication_status == "research_ready" else "DRAFT / EXPLORATORY REPORT"
 
     validated_count = sum(1 for an in analyses.values() if an["hypothesis_verdict"] in ("Validated finding", "Replicated finding"))
     exploratory_count = sum(1 for an in analyses.values() if an["hypothesis_verdict"] == "Exploratory finding")
     inconclusive_count = sum(1 for an in analyses.values() if an["hypothesis_verdict"] in ("Inconclusive", "Observation"))
 
+    if n_total_runs == 0:
+        empirical_summary_sentence = (
+            "No completed simulation runs were selected; consequently, zero confirmatory or exploratory empirical claims are supported in this report."
+        )
+    elif validated_count > 0:
+        top_exp = max(
+            (k for k in analyses if analyses[k]["hypothesis_verdict"] in ("Validated finding", "Replicated finding") and analyses[k]["pairwise_comparisons"]),
+            key=lambda k: max(abs(c["cohens_d"]) for c in analyses[k]["pairwise_comparisons"]),
+            default=None,
+        )
+        top_detail = ""
+        if top_exp:
+            tc = max(analyses[top_exp]["pairwise_comparisons"], key=lambda c: abs(c["cohens_d"]))
+            top_detail = (
+                f" The strongest Holm-adjusted confirmatory contrast occurred in {top_exp} on {tc['metric']} "
+                f"(Cohen's $d = {tc['cohens_d']:.3f}$, $p_{{\\mathrm{{Holm}}}} = {tc.get('p_adjusted_holm', tc['p_value']):.4f}$)."
+            )
+        empirical_summary_sentence = (
+            f"Automated cross-experiment synthesis spans ${len(avail_cross)}$/12 non-null observational pairs "
+            f"evaluated strictly over the $N = {n_total_runs}$ selected runs.{top_detail}"
+        )
+    else:
+        empirical_summary_sentence = (
+            f"Across the $N = {n_total_runs}$ selected runs and ${len(avail_cross)}$/12 available observational cross-pairs, "
+            f"no confirmatory protocol met Holm-adjusted significance ($p_{{\\mathrm{{Holm}}}} < 0.05$ with $\\ge 3$ unique seeds/group); "
+            f"this document is therefore classified strictly as a Draft / Exploratory Report."
+        )
+
     abstract_text = (
-        f"Artificial-life simulation platforms frequently struggle to separate genuine emergent adaptation from hardcoded heuristics or anthropomorphic overclaiming. "
-        f"This paper presents EVOLIA, a strictly stratified artificial-life laboratory integrating deterministic world physics, modular neural policies "
-        f"(Clipped PPO, GRU-PPO, MAPPO, NEAT, Ensemble World Models, and Graph Attention networks), explicit internal self-representation (SelfModelState), "
-        f"confidence calibration (MetacognitionState), and non-conscious Valence-Arousal-Dominance (VAD) affective control. "
-        f"Across $K = {n_exps_with_data}$ completed experimental protocols and $N = {n_total_runs}$ deterministic simulation runs evaluated under invariant auditing, "
-        f"${validated_count}$ experiments reached statistical significance (Welch $p < 0.05$), ${exploratory_count}$ yielded exploratory directional effects, "
-        f"and ${inconclusive_count}$ remain inconclusive or observational. Automated cross-experiment synthesis across ${len(avail_cross)}$ structured domain pairs "
-        f"quantifies how personality variance drives role specialization and how cooperative coordination amplifies collective synergy. "
-        f"All statistical claims, five-layer explainability narratives, and missing-evidence disclosures are derived strictly from verified SQLite telemetry."
+        f"[{readiness_label}] Artificial-life simulation platforms frequently struggle to separate genuine emergent adaptation from proxies or overclaiming. "
+        f"This manuscript reports EVOLIA telemetry integrating deterministic world physics, modular neural policies "
+        f"(PPO-Sparse, GRU-PPO, Centralized-Critic MAPPO with attention heuristics, and NEAT-inspired sparse topology), "
+        f"internal self-representation (SelfModelState), confidence calibration (MetacognitionState), and non-conscious VAD homeostatic control. "
+        f"Across $K = {n_exps_with_data}$ executed protocols and $N = {n_total_runs}$ selected runs, "
+        f"${validated_count}$ confirmatory protocols achieved Holm-adjusted significance, ${exploratory_count}$ yielded exploratory effects, "
+        f"and ${inconclusive_count}$ remain inconclusive or observational. "
+        f"{empirical_summary_sentence} All reported values, limitations, and missing-evidence disclosures derive strictly from the selected runs."
     )
     index_terms = (
         "Artificial life, self-modeling, metacognition, reinforcement learning, emergent communication, "
@@ -150,16 +211,17 @@ def generate_research_paper(
         lines: List[str] = []
         for sp in dom_specs:
             k = sp["key"]
-            lines.append(f"### Exp. {sp['number']}: {sp['title']}")
+            tier_tag = "Confirmatory Protocol" if sp.get("evidence_tier") == "confirmatory" else "Exploratory Workspace"
+            lines.append(f"### Exp. {sp['number']}: {sp['title']} [{tier_tag}]")
             lines.append(f"**Question:** {sp['scientific_question']}")
             lines.append(f"**Hypothesis:** {sp['hypothesis']}")
             if k not in analyses:
-                lines.append("**Status:** No completed runs recorded in database; omitted from statistical claims.")
+                lines.append("**Status:** No completed runs recorded for this selection; omitted from empirical claims.")
                 lines.append("")
                 continue
             an = analyses[k]
             ex = explainabilities[k]
-            lines.append(f"**Protocol & Verdict:** ${len(sp['groups'])}$ experimental conditions across $N = {an['total_runs']}$ seeded runs — **{an['hypothesis_verdict']}**. {an['verdict_rationale']}")
+            lines.append(f"**Protocol & Verdict:** ${len(sp['groups'])}$ experimental conditions across $N = {an['total_runs']}$ unique-seed runs — **{an['hypothesis_verdict']}**. {an['verdict_rationale']}")
             # Group means + 95% CIs formatted with mathematical symbols
             for gname, gstats in an["group_stats"].items():
                 cols = []
@@ -167,14 +229,17 @@ def generate_research_paper(
                     if mk in gstats:
                         gm = gstats[mk]
                         mlbl = _METRIC_MATH.get(mk, mk.replace("_", " "))
-                        cols.append(f"{mlbl} $= {gm['mean']:.4f}$ ($95\\%$ CI $[{gm['ci_95_low']:.3f},\\; {gm['ci_95_high']:.3f}]$)")
-                n_val = gstats[next(iter(gstats))]["n"] if gstats else 0
-                lines.append(f"- **{gname}** ($n = {n_val}$): " + "; ".join(cols) + ".")
+                        if gm.get("ci_95_low") is not None and gm.get("ci_95_high") is not None:
+                            cols.append(f"{mlbl} $= {gm['mean']:.4f}$ ($95\\%$ CI $[{gm['ci_95_low']:.3f},\\; {gm['ci_95_high']:.3f}]$)")
+                        else:
+                            cols.append(f"{mlbl} $= {gm['mean']:.4f}$ ($n={gm['n']}$)")
+                n_val = an.get("unique_seed_groups", {}).get(gname, 0)
+                lines.append(f"- **{gname}** ($n_{{\\mathrm{{seeds}}}} = {n_val}$): " + ("; ".join(cols) if cols else "No non-null metrics recorded") + ".")
             for cmp in an["pairwise_comparisons"][:4]:
                 mlbl = _METRIC_MATH.get(cmp["metric"], cmp["metric"].replace("_", " "))
                 lines.append(
                     f"- **Contrast ({cmp['treatment_group']} vs. {cmp['baseline_group']})** on {mlbl}: "
-                    f"$\\Delta\\mu = {cmp['delta_mean']:+.4f}$, Cohen's $d = {cmp['cohens_d']:.3f}$, Welch $p = {cmp['p_value']:.4f}$."
+                    f"$\\Delta\\mu = {cmp['delta_mean']:+.4f}$, Cohen's $d = {cmp['cohens_d']:.3f}$, Welch $p = {cmp['p_value']:.4f}$, Holm $p = {cmp.get('p_adjusted_holm', cmp['p_value']):.4f}$."
                 )
             if an.get("factorial_2x2"):
                 f2 = an["factorial_2x2"]
@@ -267,8 +332,8 @@ def generate_research_paper(
                 f"Hydration decays dynamically with global climate temperature and rainfall shifts, and hazard damage is mitigated physically only when "
                 f"organisms occupy validated shelter structures or crafted coastal vessels.\n\n"
                 f"Automated post-run invariant checks verify zero negative energy reservoirs ($E_i \\ge 0$), valid population caps, finite neural gradients, "
-                f"and strict birth-death ledger consistency. Aggregate invariant pass status across all $N = {n_total_runs}$ included runs: "
-                f"**{'100% PASS' if invariants_all else 'VIOLATIONS FLAGGED'}**. Fig. 1 illustrates the architectural control boundary."
+                f"and strict birth-death ledger consistency. Aggregate explicit invariant verification across all $N = {n_total_runs}$ selected runs: "
+                f"**{'ALL EXPLICITLY VERIFIED' if invariants_all else f'UNVERIFIED / VIOLATIONS ({unverified_invariants} runs missing or failed check)'}**. Fig. 1 illustrates the architectural control boundary."
             ),
         },
         {
@@ -327,16 +392,20 @@ def generate_research_paper(
         {
             "number": 9,
             "id": "discovery_discussion",
-            "title": "IX. Emergence Discovery Engine & Scientific Discussion",
+            "title": "IX. Exploratory Evidence Map & Scientific Discussion",
             "editable": True,
             "content": (
-                "The Emergence Discovery Engine aggregates pairwise hypothesis tests, cross-experiment correlations, and seed replication counts into a "
-                "7-tier provenance taxonomy (Observation, Exploratory finding, Hypothesis, Validated finding, Replicated finding, Inconclusive, Unsupported). "
-                "Fig. 7 maps the resulting 36-node provenance graph connecting experimental configurations to verified empirical claims.\n\n"
-                + ("\n".join(finding_lines) if finding_lines else "No automated findings generated yet.")
-                + "\n\nOverall Scientific Interpretation: Experimental ablation confirms that explicit internal state tracking (SelfModelState) and active metacognitive "
-                "monitoring systematically calibrate uncertainty and reduce prediction variance, while behavioral diversity and cooperative MARL architecture strongly shape "
-                "ecological role specialization and group synergy under finite carrying capacity."
+                "The Exploratory Evidence Map aggregates Holm-adjusted pairwise hypothesis tests, cross-experiment observational correlations, and unique seed replication counts "
+                "into a strict provenance taxonomy (Observation, Exploratory finding, Validated finding, Replicated finding, Inconclusive). "
+                "Fig. 7 maps the resulting evidence graph strictly over the selected telemetry runs.\n\n"
+                + ("\n".join(finding_lines) if finding_lines else "No automated findings generated from the selected runs.")
+                + f"\n\n**Publication Gate Synthesis ({readiness_label}):** "
+                + (
+                    f"Out of {n_exps_with_data} executed experiments spanning {n_total_runs} runs, {validated_count} confirmatory protocol(s) satisfied "
+                    f"Holm-adjusted significance (p_Holm < 0.05 with >= 3 unique seeds/group), {exploratory_count} yielded exploratory effects, and {inconclusive_count} remained inconclusive or single-seed observations."
+                    if n_total_runs > 0
+                    else "Zero completed runs were present in this selection; no empirical findings are supported."
+                )
             ),
         },
         {
@@ -467,12 +536,18 @@ def generate_research_paper(
     ]
 
     quality_checks = {
+        "publication_status": publication_status,
+        "readiness_label": readiness_label,
+        "readiness_checks": readiness_checks,
         "has_completed_runs": n_total_runs > 0,
         "experiments_covered": n_exps_with_data,
         "experiments_requested": len(target_specs),
         "missing_experiments": [m["key"] for m in missing_specs],
         "multi_seed_replication_met": min_seeds_ok,
+        "confirmatory_seeds_met": confirmatory_seeds_ok,
         "all_invariants_passed": invariants_all,
+        "unverified_invariants_count": unverified_invariants,
+        "v2_metrics_verified": v2_metrics_verified,
         "missing_evidence_disclosed": True,
         "non_conscious_disclaimer_present": True,
         "provenance_run_count": n_total_runs,
@@ -487,10 +562,11 @@ def generate_research_paper(
         "tables": ieee_tables,
     }
     completeness_score = round(
-        (0.45 * coverage_ratio)
-        + (0.25 if n_total_runs > 0 else 0.0)
-        + (0.15 if min_seeds_ok else 0.05)
-        + (0.15 if invariants_all else 0.0),
+        (0.40 * coverage_ratio)
+        + (0.20 if n_total_runs > 0 else 0.0)
+        + (0.15 if confirmatory_seeds_ok else 0.0)
+        + (0.15 if invariants_all else 0.0)
+        + (0.10 if v2_metrics_verified else 0.0),
         3,
     )
 
@@ -499,7 +575,8 @@ def generate_research_paper(
         "title": paper_title,
         "author": author_name,
         "affiliation": affil_name,
-        "status": "complete" if (n_total_runs > 0 and not missing_specs) else "partial_evidence",
+        "status": "complete" if publication_status == "research_ready" else "partial_evidence",
+        "publication_status": publication_status,
         "completeness_score": completeness_score,
         "selected_experiments": [e["key"] for e in target_specs],
         "selected_runs": [r["run_id"] for r in completed],

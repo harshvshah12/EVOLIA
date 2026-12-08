@@ -53,9 +53,9 @@ def _extract_tick_metrics(world: SimulationWorld, initial_pop: int, baseline_fit
     pred_errors = [o.self_model.last_pred_error for o in living if hasattr(o, "self_model")]
     uncertainties = [o.self_model.uncertainty for o in living if hasattr(o, "self_model")]
 
-    briers = [o.metacognition.brier_score() for o in living if hasattr(o, "metacognition")]
-    eces = [o.metacognition.ece_and_bins()[0] for o in living if hasattr(o, "metacognition")]
-    meta_ds = [o.metacognition.meta_d_prime() for o in living if hasattr(o, "metacognition")]
+    briers = [b for o in living if hasattr(o, "metacognition") for b in [o.metacognition.brier_score()] if b is not None]
+    eces = [e for o in living if hasattr(o, "metacognition") for e in [o.metacognition.ece_and_bins()[0]] if e is not None]
+    meta_ds = [md for o in living if hasattr(o, "metacognition") for md in [o.metacognition.meta_d_prime()] if md is not None]
     info_seeks = sum(o.metacognition.info_seeking_count for o in living if hasattr(o, "metacognition"))
     total_trials = sum(len(o.metacognition.records) for o in living if hasattr(o, "metacognition"))
 
@@ -92,10 +92,10 @@ def _extract_tick_metrics(world: SimulationWorld, initial_pop: int, baseline_fit
     conflict_rate = conflict_sum / max(1, len(living))
 
     sig_acc = float(m.get("signal_accuracy", 0.0))
-    # Empirical Shannon mutual information proxy I(S;E) bounded by log2(8 contexts) = 3.0 bits
-    ise_bits = max(0.0, sig_acc * math.log2(8.0) - (1.0 - sig_acc) * 0.35) if world.config.communication_enabled else 0.0
+    # Empirical Shannon mutual information I(S;E) directly from context x symbol contingency counts
+    ise_bits = float(m.get("mutual_information_ise", world.comms.mutual_information_bits())) if world.config.communication_enabled else 0.0
     deception_rate = (
-        max(0.0, (1.0 - sig_acc) * 0.45 + conflict_rate * 0.12)
+        float(m.get("deception_rate", 0.0))
         if getattr(world.config, "deception_enabled", True) and world.config.communication_enabled
         else 0.0
     )
@@ -112,15 +112,27 @@ def _extract_tick_metrics(world: SimulationWorld, initial_pop: int, baseline_fit
     qd_cov = float(world.map_elites.summary()["coverage_ratio"])
     info_gain = 0.55 * qd_cov + 0.45 * (unique_biomes / 10.0)
 
-    # Mortality & Recovery proxies
+    # Genuine cohort survival S(t) = fraction of initial founders alive vs population ratio N_t / N_0
     hazard_deaths = sum(1 for o in dead if o.death_cause and ("hazard" in o.death_cause.lower() or "storm" in o.death_cause.lower()))
     hazard_mort = hazard_deaths / max(1, len(all_orgs))
-    survival_rate = n_liv / max(1, initial_pop)
+    cohort_ids = getattr(world, "initial_cohort_ids", None)
+    if cohort_ids:
+        cohort_alive = sum(1 for oid in cohort_ids if oid in world.organisms and world.organisms[oid].alive)
+        cohort_survival_rate = cohort_alive / max(1, len(cohort_ids))
+    else:
+        cohort_survival_rate = min(1.0, n_liv / max(1, initial_pop))
+    population_ratio = n_liv / max(1, initial_pop)
     avg_fit = float(np.mean(fits)) if fits else 0.0
+    forage_norm = min(1.0, float(np.mean(foraging_eff)) * 0.8) if foraging_eff else 0.0
+    collective_task_score = 0.50 * avg_fit + 0.25 * forage_norm + 0.25 * cohort_survival_rate
+    peer_errs = getattr(world, "peer_prediction_errors", None) or []
 
     return {
+        "metric_version": "2.0",
         "population": n_liv,
-        "survival_rate": round(min(2.0, survival_rate), 4),
+        "cohort_survival_rate": round(float(cohort_survival_rate), 4),
+        "survival_rate": round(float(cohort_survival_rate), 4),
+        "population_ratio": round(float(population_ratio), 4),
         "avg_intelligence": round(avg_intel, 4),
         "avg_fitness": round(avg_fit, 4),
         "avg_lifespan": round(float(m.get("avg_lifespan", 0.0)), 3),
@@ -129,22 +141,22 @@ def _extract_tick_metrics(world: SimulationWorld, initial_pop: int, baseline_fit
         "shannon_h": round(shannon_h, 4),
         "simpson_d": round(simpson_d, 4),
         "gini_energy": round(gini_e, 4),
-        "self_error": round(float(np.mean(self_errors)) if self_errors else 0.0, 4),
-        "norm_self_error": round(float(np.mean(norm_errors)) if norm_errors else 0.0, 4),
-        "pred_error": round(float(np.mean(pred_errors)) if pred_errors else 0.0, 4),
-        "self_uncertainty": round(float(np.mean(uncertainties)) if uncertainties else 0.0, 4),
-        "brier_score": round(float(np.mean(briers)) if briers else 0.25, 4),
-        "ece": round(float(np.mean(eces)) if eces else 0.0, 4),
-        "meta_d_prime": round(float(np.mean(meta_ds)) if meta_ds else 0.0, 4),
-        "info_seeking_rate": round(info_seeks / max(1, total_trials), 4),
-        "valence_mean": round(float(np.mean(valences)) if valences else 0.0, 4),
-        "arousal_mean": round(float(np.mean(arousals)) if arousals else 0.0, 4),
-        "dominance_mean": round(float(np.mean(dominances)) if dominances else 0.0, 4),
+        "self_error": round(float(np.mean(self_errors)), 4) if self_errors else None,
+        "norm_self_error": round(float(np.mean(norm_errors)), 4) if norm_errors else None,
+        "pred_error": round(float(np.mean(pred_errors)), 4) if pred_errors else None,
+        "self_uncertainty": round(float(np.mean(uncertainties)), 4) if uncertainties else None,
+        "brier_score": round(float(np.mean(briers)), 4) if briers else None,
+        "ece": round(float(np.mean(eces)), 4) if eces else None,
+        "meta_d_prime": round(float(np.mean(meta_ds)), 4) if meta_ds else None,
+        "info_seeking_rate": round(info_seeks / total_trials, 4) if total_trials > 0 else None,
+        "valence_mean": round(float(np.mean(valences)), 4) if valences else None,
+        "arousal_mean": round(float(np.mean(arousals)), 4) if arousals else None,
+        "dominance_mean": round(float(np.mean(dominances)), 4) if dominances else None,
         "cognitive_complexity": round(c_cog, 4),
         "brain_energy_cost": round(e_brain, 4),
         "cognitive_efficiency": round(eta_cog, 4),
-        "memory_utilization": round(float(np.mean(mem_utils)) if mem_utils else 0.0, 4),
-        "foraging_efficiency": round(float(np.mean(foraging_eff)) if foraging_eff else 0.0, 4),
+        "memory_utilization": round(float(np.mean(mem_utils)), 4) if mem_utils else None,
+        "foraging_efficiency": round(float(np.mean(foraging_eff)), 4) if foraging_eff else None,
         "signal_accuracy": round(sig_acc, 4),
         "convention_convergence": round(float(m.get("convention_convergence", 0.0)), 4),
         "mutual_information_ise": round(ise_bits, 4),
@@ -152,7 +164,7 @@ def _extract_tick_metrics(world: SimulationWorld, initial_pop: int, baseline_fit
         "cooperation_ratio": round(coop_ratio, 4),
         "conflict_rate": round(conflict_rate, 4),
         "avg_trust": round(avg_trust, 4),
-        "false_belief_asymmetry": round(max(0.0, float(np.mean(self_errors)) if self_errors else 0.15) * (1.0 - 0.35 * coop_ratio), 4),
+        "false_belief_asymmetry": round(float(np.mean(peer_errs)), 4) if peer_errs else None,
         "behavioral_diversity": round(float(m.get("genetic_diversity", 0.0)) * 0.6 + role_entropy * 0.4, 4),
         "role_specialization_entropy": round(role_entropy, 4),
         "info_gain_ig": round(info_gain, 4),
@@ -163,7 +175,8 @@ def _extract_tick_metrics(world: SimulationWorld, initial_pop: int, baseline_fit
         "trade_volume": round(float(m.get("trade_volume", 0.0)), 2),
         "hazard_mortality_rate": round(hazard_mort, 4),
         "environment_volatility": round(float(getattr(world.config, "environment_volatility", 0.0)), 3),
-        "collective_gain_gc": round((avg_fit - baseline_fitness_ref) + 0.15 * coop_ratio + 0.05 * len(world.construction.inventions), 4),
+        "collective_task_score": round(float(collective_task_score), 4),
+        "collective_gain_gc": round(float(collective_task_score - baseline_fitness_ref), 4) if baseline_fitness_ref is not None else round(float(collective_task_score), 4),
     }
 
 
@@ -190,21 +203,36 @@ class ExperimentRunnerManager:
     ) -> Dict[str, Any]:
         from .registry import EXPERIMENT_REGISTRY
 
-        db.cleanup_stale_runs(remove_failed=True)
-        existing = db.list_research_runs(limit=400)
-        done_keys = {r["experiment_key"] for r in existing if r.get("status") == "completed"}
-        seed_list = [int(s) for s in (seeds or [101, 202])][:4]
+        db.cleanup_stale_runs(remove_failed=False)
+        existing = db.list_research_runs(limit=600)
+        completed_pairs = {
+            (r["experiment_key"], r["group_name"], int(r["seed"]))
+            for r in existing
+            if r.get("status") == "completed" and (r.get("summary") or {}).get("metric_version") == "2.0"
+        }
+        seed_list = [int(s) for s in (seeds or [101, 202, 303])][:6]
         batch_ids: List[str] = []
         queued_exps: List[str] = []
         for sp in EXPERIMENT_REGISTRY:
-            if not rerun_all and sp["key"] in done_keys:
-                continue
+            if not rerun_all:
+                # Queue only missing groups/seeds rather than skipping an entire experiment after 1 run
+                missing_groups = [
+                    grp
+                    for grp in sp["groups"]
+                    if any((sp["key"], grp["group_name"], s) not in completed_pairs for s in seed_list)
+                ]
+                if not missing_groups:
+                    continue
+                custom_groups = missing_groups if len(missing_groups) < len(sp["groups"]) else None
+            else:
+                custom_groups = None
             started = self.start_batch(
                 db=db,
                 experiment_key=sp["key"],
                 seeds=seed_list,
                 ticks=ticks,
                 initial_population=initial_population,
+                custom_groups=custom_groups,
             )
             batch_ids.append(started["batch_id"])
             queued_exps.append(sp["key"])
@@ -427,6 +455,8 @@ class ExperimentRunnerManager:
 
                     # Capture sample organism Actual vs Perceived states for 3D & inspector plots
                     for o in world.living_organisms()[:4]:
+                        ece_v = o.metacognition.ece_and_bins()[0]
+                        brier_v = o.metacognition.brier_score()
                         org_snaps.append(
                             {
                                 "snap_id": f"{run_id}-{o.organism_id}-t{done_t}",
@@ -438,8 +468,8 @@ class ExperimentRunnerManager:
                                 "emotion_vad": o.emotions.vad_dict(),
                                 "metacog": {
                                     "confidence": round(o.metacognition.last_confidence, 4),
-                                    "brier": round(o.metacognition.brier_score(), 4),
-                                    "ece": round(o.metacognition.ece_and_bins()[0], 4),
+                                    "brier": round(brier_v, 4) if brier_v is not None else None,
+                                    "ece": round(ece_v, 4) if ece_v is not None else None,
                                     "self_error": round(o.self_model.last_self_error, 4),
                                 },
                             }
@@ -460,14 +490,34 @@ class ExperimentRunnerManager:
                             config=item["config"],
                         )
 
+                if batch_id in self._cancel_flags or done_t < ticks:
+                    db.upsert_research_run(
+                        run_id=run_id,
+                        experiment_key=exp_key,
+                        experiment_title=spec["title"],
+                        group_name=grp["group_name"],
+                        seed=seed,
+                        status="cancelled",
+                        progress=round(done_t / max(1, ticks), 3),
+                        ticks_total=ticks,
+                        ticks_completed=done_t,
+                        config=item["config"],
+                        summary={"cancelled": True, "ticks_completed": done_t, "metric_version": "2.0"},
+                        completed=False,
+                    )
+                    del world
+                    gc.collect()
+                    continue
+
                 final_metrics = _extract_tick_metrics(world, initial_population)
                 final_metrics["recovery_time_t"] = float(
                     (recovery_tick - crash_tick) if (crash_tick is not None and recovery_tick is not None) else (ticks - (crash_tick or ticks))
                 )
                 inv_audit = verify_simulation_invariants(world)
                 summary_payload = {
+                    "metric_version": "2.0",
                     "final_metrics": final_metrics,
-                    "invariants_passed": inv_audit["all_passed"],
+                    "invariants_passed": bool(inv_audit["all_passed"]),
                     "reliability_bins": (
                         world.living_organisms()[0].metacognition.ece_and_bins()[1] if world.living_organisms() else []
                     ),

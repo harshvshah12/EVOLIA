@@ -120,8 +120,11 @@ def _metric_series_for_exp(
             st = gs[g].get(mk)
             if st:
                 has_any = True
-                vals.append(float(st["mean"]))
-                cis.append((float(st["ci_95_low"]), float(st["ci_95_high"])))
+                m_val = float(st["mean"])
+                vals.append(m_val)
+                lo = float(st["ci_95_low"]) if st.get("ci_95_low") is not None else m_val
+                hi = float(st["ci_95_high"]) if st.get("ci_95_high") is not None else m_val
+                cis.append((lo, hi))
             else:
                 vals.append(0.0)
                 cis.append((0.0, 0.0))
