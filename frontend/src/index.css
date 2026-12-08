@@ -2,8 +2,9 @@
 
 @layer base {
   :root {
-    --font-sans: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+    --font-sans: 'Geist', 'Manrope', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    --font-serif: 'Newsreader', 'Times New Roman', Georgia, serif;
     --bg-base: #111318;
     --bg-surface: #181B21;
     --bg-elevated: #1F232B;
@@ -15,6 +16,7 @@
     font-family: var(--font-sans);
     background-color: var(--bg-base);
     color: #F1F5F9;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
   h1, h2, h3, h4 {

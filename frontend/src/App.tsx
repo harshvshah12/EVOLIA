@@ -12,6 +12,7 @@ import {
   Database,
   Dna,
   FileText,
+  Film,
   FlaskConical,
   GitCompare,
   Globe2,
@@ -58,6 +59,9 @@ const CrossExperimentPanel = React.lazy(() =>
 const ResearchReportsPanel = React.lazy(() =>
   import('./components/ResearchReportsPanel').then((m) => ({ default: m.ResearchReportsPanel }))
 );
+const VideoWalkthroughPanel = React.lazy(() =>
+  import('./components/VideoWalkthroughPanel').then((m) => ({ default: m.VideoWalkthroughPanel }))
+);
 import {
   NavSection,
   OrganismProfile,
@@ -71,6 +75,7 @@ const BIOME_NAMES = ['Deep Ocean', 'River', 'Grassland', 'Forest', 'Valley', 'Mo
 
 const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: React.ComponentType<any> }> = [
   { id: 'overview', label: 'Universe Overview', icon: Compass },
+  { id: 'walkthrough', label: 'Project Video Tour', icon: Film },
   { id: 'explorer', label: 'World Explorer', icon: Globe2 },
   { id: 'organisms', label: 'Organism Database', icon: Database },
   { id: 'brain', label: 'Digital Brain Lab', icon: Brain },
@@ -300,7 +305,7 @@ export function App() {
         <div className="px-5 py-4 border-b border-[#2A2F3A] flex items-center justify-between">
           <div>
             <div className="flex items-center gap-2">
-              <Cpu className="w-5 h-5 text-cyan-400" />
+              <img src="/favicon.svg" alt="EVOLIA" className="w-6 h-6 rounded-md shrink-0" />
               <span className="text-lg font-bold tracking-tight text-slate-100">EVOLIA</span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">Digital Universe Observatory</p>
@@ -385,6 +390,19 @@ export function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveNav('walkthrough')}
+              className={`px-3 py-1.5 rounded-lg border text-xs flex items-center gap-1.5 transition-colors ${
+                activeNav === 'walkthrough'
+                  ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200 font-semibold'
+                  : 'bg-[#1F232B] border-[#2A2F3A] hover:border-cyan-400 text-slate-200'
+              }`}
+              title="Watch the 48s animated walkthrough explaining EVOLIA"
+            >
+              <Film className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Video Tour</span>
+            </button>
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
@@ -481,6 +499,12 @@ export function App() {
               onNavigateExplorer={() => setActiveNav('explorer')}
               onWorldChanged={refreshWorld}
             />
+          )}
+
+          {activeNav === 'walkthrough' && (
+            <Suspense fallback={<div className="text-xs text-slate-400 p-6 font-mono-num">Loading Animated Video Walkthrough...</div>}>
+              <VideoWalkthroughPanel onNavigate={(target) => setActiveNav(target)} />
+            </Suspense>
           )}
 
           {activeNav === 'explorer' && (

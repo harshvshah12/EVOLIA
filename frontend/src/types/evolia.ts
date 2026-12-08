@@ -413,6 +413,7 @@ export interface OrganismProfile {
 
 export type NavSection =
   | 'overview'
+  | 'walkthrough'
   | 'explorer'
   | 'organisms'
   | 'brain'

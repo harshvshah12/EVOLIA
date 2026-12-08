@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Text } from '@react-three/drei';
-import { FastForward, Pause, Play, RotateCcw, SkipBack, SkipForward } from 'lucide-react';
+import { FastForward, HelpCircle, Lightbulb, Pause, Play, RotateCcw, SkipBack, SkipForward } from 'lucide-react';
 import * as THREE from 'three';
 import { MathFormula } from './MathFormula';
 
@@ -338,7 +338,137 @@ export const BoxBarComparisonChart: React.FC<{
   );
 };
 
-/** Obsidian-Style Animated Emergence Discovery Knowledge Graph with Narrated Step-by-Step Playback. */
+const PLAIN_ENGLISH_HINTS: Array<{ match: RegExp; tested: string; why: string; pitch: string }> = [
+  {
+    match: /exp01|self[-_ ]?model/i,
+    tested: 'Does knowing its own energy and health help a digital creature survive?',
+    why: 'Creatures with an adaptive internal self-monitor catch energy drops early instead of blindly burning stamina.',
+    pitch: 'Just like hunger signals help animals survive, digital creatures that track their own internal state outlive blind agents.',
+  },
+  {
+    match: /exp02|meta/i,
+    tested: 'Does knowing "I might be wrong" stop creatures from taking bad risks?',
+    why: 'Confident mistakes kill creatures near hazards; calibrated uncertainty triggers extra sensing (VOI) before acting.',
+    pitch: 'Agents that measure their own confidence pause to double-check before dangerous moves.',
+  },
+  {
+    match: /exp03|complexity|cog/i,
+    tested: 'Is a bigger neural network always better in an artificial ecosystem?',
+    why: 'Deep brains think better, but they also burn extra metabolic calories every tick—creating an efficiency tradeoff under scarcity.',
+    pitch: 'In EVOLIA, brains are not free: smarter networks only win when their insights pay back their energy cost.',
+  },
+  {
+    match: /exp04|memory/i,
+    tested: 'When does remembering the past help vs. hurt?',
+    why: 'Episodic memory speeds up return to rich food patches in stable terrains, whereas stale memory misleads when climates shift.',
+    pitch: 'Memory acts as a survival shortcut in stable worlds, but forces unlearning when the planet changes.',
+  },
+  {
+    match: /exp05|emotion|vad|2x2/i,
+    tested: 'Do emotion-like regulators (Valence, Arousal, Dominance) actually help survival?',
+    why: 'Non-conscious stress and curiosity signals bias movement away from danger and toward exploration—and work even stronger alongside self-modeling.',
+    pitch: 'Artificial affect works like a fast behavioral steering wheel, not feelings, boosting hazard avoidance.',
+  },
+  {
+    match: /exp06|language|signal|mutual/i,
+    tested: 'Can creatures invent their own meaningful warning or food signals from scratch?',
+    why: 'Rewarding successful group foraging pushes emitters and listeners to lock onto shared symbols with rising mutual information.',
+    pitch: 'Without a programmed dictionary, agents spontaneously evolve grounded signals peers act upon.',
+  },
+  {
+    match: /exp07|coop|gini/i,
+    tested: 'Does scarcity make populations cooperate or turn selfish?',
+    why: 'Moderate scarcity favors sharing and shelters, while extreme starvation spikes resource competition and inequality.',
+    pitch: 'Scarcity shapes morality: moderate pressure bonds groups, extreme starvation splits them.',
+  },
+  {
+    match: /exp08|tom|theory|belief/i,
+    tested: 'Does modeling what neighbors are thinking improve group harmony?',
+    why: 'Graph Attention peer belief tracking lowers misunderstandings and predicts partner intent.',
+    pitch: 'When creatures estimate peers’ intentions, cooperation rises and costly conflicts drop.',
+  },
+  {
+    match: /exp09|personal/i,
+    tested: 'Do different "personalities" (builders, explorers, socializers) naturally emerge?',
+    why: 'Genetic diversity spreads agents into complementary behavioral niches instead of everyone competing on one tile.',
+    pitch: 'Evolution naturally splits crowds into specialists—reducing head-on competition.',
+  },
+  {
+    match: /exp10|cultur|invent|qd/i,
+    tested: 'Can creatures learn inventions from peers faster than reinventing everything alone?',
+    why: 'Copying successful shelter/harvest blueprints compounds discoveries across generations.',
+    pitch: 'Cultural sharing turns rare lucky discoveries into permanent planetary infrastructure.',
+  },
+  {
+    match: /exp11|decep|trust/i,
+    tested: 'What happens when lying is allowed in competitive worlds?',
+    why: 'Early deception wins short-term food, but listeners adapt by discounting untrusted emitters.',
+    pitch: 'Liars force evolving listeners to become skeptical and verify signals selectively.',
+  },
+  {
+    match: /exp12|bond|contag/i,
+    tested: 'Do social bonds buffer stress across communities?',
+    why: 'Social contagion spreads calming or alerting cues across nearby allies during crises.',
+    pitch: 'Connected communities synchronize caution earlier than isolated loners.',
+  },
+  {
+    match: /exp13|bio|shannon|simpson/i,
+    tested: 'Does varied geography (mountains, coasts, forests) keep species diverse?',
+    why: 'Diverse biomes create separate ecological niches where distinct species coexist rather than one sweeping out all others.',
+    pitch: 'Rich planets sustain rich biodiversity; flat uniform worlds collapse into monocultures.',
+  },
+  {
+    match: /exp14|resil|shock/i,
+    tested: 'Which minds recover fastest after sudden climate disasters?',
+    why: 'Teams combining internal self-monitoring with shared shelters rebound sharply after acute shocks.',
+    pitch: 'Resilience requires both smart individuals and physical shelter coordination.',
+  },
+  {
+    match: /exp15|curios|rnd/i,
+    tested: 'Does curiosity drive agents to discover new biomes and blueprints?',
+    why: 'Rewarding prediction surprise (RND) pushes creatures out of safe corners to map unexplored continents.',
+    pitch: 'Intrinsic curiosity prevents premature stagnation and uncovers better resources.',
+  },
+  {
+    match: /exp16|labor|role|special/i,
+    tested: 'Do cooperative groups spontaneously divide work into specialized roles?',
+    why: 'Agents specialize into foragers, builders, and signalers when collective surplus rewards coordination.',
+    pitch: 'Division of labor emerges organically when teamwork outperforms solo multitasking.',
+  },
+  {
+    match: /exp17|risk|hazard|mortal/i,
+    tested: 'Does risk awareness extend lifespan in lethal habitats?',
+    why: 'Foresight world-models + hazard memory steer agents out of thermal or predator danger zones early.',
+    pitch: 'Predicting consequences three steps ahead prevents fatal mistakes.',
+  },
+  {
+    match: /exp18|collect|synerg|g_c/i,
+    tested: 'Can a coordinated group outperform the average of solo individuals?',
+    why: 'Shared signaling + centralized critic MAPPO creates positive synergy gain G_c > 0.',
+    pitch: 'The whole beats the sum of its parts when signaling, memory, and cooperation align.',
+  },
+];
+
+function getPlainEnglishStory(title: string, narrative: string, isBridge: boolean) {
+  for (const h of PLAIN_ENGLISH_HINTS) {
+    if (h.match.test(title) || h.match.test(narrative)) {
+      return h;
+    }
+  }
+  return isBridge
+    ? {
+        tested: 'Do capabilities discovered in separate experiments reinforce each other?',
+        why: narrative,
+        pitch: 'This cross-experiment link proves that cognitive, social, and ecological traits co-evolve rather than acting in isolation.',
+      }
+    : {
+        tested: 'Controlled hypothesis comparison running on deterministic planetary seeds.',
+        why: narrative,
+        pitch: 'EVOLIA isolates one brain or ecological rule at a time to measure real cause-and-effect.',
+      };
+}
+
+/** Obsidian-Style Animated Emergence Discovery Knowledge Graph with Narrated Step-by-Step Plain-English Storytelling. */
 export const DiscoveryNetworkGraph: React.FC<{
   nodes: Array<{
     id: string;
@@ -362,7 +492,17 @@ export const DiscoveryNetworkGraph: React.FC<{
 }> = ({ nodes, edges }) => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [playing, setPlaying] = useState(true);
-  const [speedMs, setSpeedMs] = useState(1400);
+  const [speedMs, setSpeedMs] = useState(1700);
+  const [clusterFilter, setClusterFilter] = useState<'ALL' | 'COGNITIVE' | 'SOCIAL' | 'ECOLOGICAL' | 'BRIDGES'>('ALL');
+  const [storyMode, setStoryMode] = useState<'plain' | 'math'>('plain');
+
+  const nodeById = useMemo(() => {
+    const map: Record<string, any> = {};
+    nodes.forEach((n) => {
+      map[n.id] = n;
+    });
+    return map;
+  }, [nodes]);
 
   const timeline = useMemo(() => {
     const items: Array<{
@@ -370,7 +510,9 @@ export const DiscoveryNetworkGraph: React.FC<{
       title: string;
       kind: 'node' | 'bridge';
       nodeId?: string;
+      sourceId?: string;
       edgeIdx?: number;
+      domain: string;
       narrative: string;
       formula?: string;
       tag: string;
@@ -382,6 +524,7 @@ export const DiscoveryNetworkGraph: React.FC<{
         title: n.label,
         kind: 'node',
         nodeId: n.id,
+        domain: n.domain || '',
         narrative: n.reasoning || `${n.label} recorded across ${n.runs ?? 0} verified simulation runs.`,
         formula: n.formula_latex,
         tag: n.kind === 'experiment' ? n.domain || 'Experiment' : n.status || 'Finding',
@@ -392,40 +535,59 @@ export const DiscoveryNetworkGraph: React.FC<{
       .filter(({ e }) => String(e.relation || '').startsWith('r='))
       .sort((a, b) => (a.e.step_order || 99) - (b.e.step_order || 99))
       .forEach(({ e, edgeIdx }, idx) => {
+        const srcLbl = nodeById[e.source]?.label || e.source;
+        const tgtLbl = nodeById[e.target]?.label || e.target;
         items.push({
           step: e.step_order ?? 40 + idx,
-          title: `Bridge: ${e.source} ↔ ${e.target} (${e.relation})`,
+          title: `${srcLbl} → ${tgtLbl} (${e.relation})`,
           kind: 'bridge',
           edgeIdx,
+          sourceId: e.source,
           nodeId: e.target,
+          domain: 'Bridge',
           narrative: e.explanation || `Empirical statistical link (${e.relation}) verified across pooled experimental cohorts.`,
-          tag: 'Cross-Experiment Bridge',
+          tag: 'Proven Cross-Link',
         });
       });
     return items.sort((a, b) => a.step - b.step);
-  }, [nodes, edges]);
+  }, [nodes, edges, nodeById]);
+
+  const filteredTimeline = useMemo(() => {
+    if (clusterFilter === 'ALL') return timeline;
+    if (clusterFilter === 'BRIDGES') return timeline.filter((t) => t.kind === 'bridge');
+    return timeline.filter((t) => {
+      const dom = `${t.domain} ${t.title}`.toLowerCase();
+      if (clusterFilter === 'COGNITIVE') return dom.includes('cognitive') || /exp0[1-5]/i.test(t.nodeId || '');
+      if (clusterFilter === 'SOCIAL') return dom.includes('social') || /exp0[6-9]|exp1[0-2]/i.test(t.nodeId || '');
+      return dom.includes('ecological') || dom.includes('collective') || /exp1[3-8]/i.test(t.nodeId || '');
+    });
+  }, [timeline, clusterFilter]);
 
   const [cursor, setCursor] = useState<number>(0);
 
   useEffect(() => {
-    if (!timeline.length) return;
-    setCursor((c) => Math.min(c, timeline.length - 1));
-  }, [timeline.length]);
+    setCursor(0);
+  }, [clusterFilter]);
 
   useEffect(() => {
-    if (!playing || timeline.length <= 1) return;
+    if (!filteredTimeline.length) return;
+    setCursor((c) => Math.min(c, filteredTimeline.length - 1));
+  }, [filteredTimeline.length]);
+
+  useEffect(() => {
+    if (!playing || filteredTimeline.length <= 1) return;
     const t = window.setInterval(() => {
-      setCursor((prev) => (prev + 1 >= timeline.length ? 0 : prev + 1));
+      setCursor((prev) => (prev + 1 >= filteredTimeline.length ? 0 : prev + 1));
     }, speedMs);
     return () => window.clearInterval(t);
-  }, [playing, timeline.length, speedMs]);
+  }, [playing, filteredTimeline.length, speedMs]);
 
-  const activeTimelineItem = timeline[cursor] || null;
+  const activeTimelineItem = filteredTimeline[cursor] || timeline[0] || null;
   const maxVisibleStep = activeTimelineItem ? activeTimelineItem.step : 999;
 
   const layout = useMemo(() => {
     const w = 740;
-    const h = 380;
+    const h = 400;
     const cx = w / 2;
     const cy = h / 2;
     const expNodes = nodes.filter((n) => n.kind === 'experiment');
@@ -433,11 +595,11 @@ export const DiscoveryNetworkGraph: React.FC<{
     const pos: Record<string, { x: number; y: number }> = {};
     expNodes.forEach((n, i) => {
       const ang = (i / Math.max(1, expNodes.length)) * Math.PI * 2 - Math.PI / 2;
-      pos[n.id] = { x: cx + Math.cos(ang) * 245, y: cy + Math.sin(ang) * 145 };
+      pos[n.id] = { x: cx + Math.cos(ang) * 255, y: cy + Math.sin(ang) * 148 };
     });
     findNodes.forEach((n, i) => {
-      const ang = (i / Math.max(1, findNodes.length)) * Math.PI * 2 - Math.PI / 2 + 0.18;
-      pos[n.id] = { x: cx + Math.cos(ang) * 135, y: cy + Math.sin(ang) * 82 };
+      const ang = (i / Math.max(1, findNodes.length)) * Math.PI * 2 - Math.PI / 2 + 0.16;
+      pos[n.id] = { x: cx + Math.cos(ang) * 136, y: cy + Math.sin(ang) * 82 };
     });
     return { w, h, pos };
   }, [nodes]);
@@ -459,20 +621,31 @@ export const DiscoveryNetworkGraph: React.FC<{
   }
 
   const focusNodeId = selectedId || activeTimelineItem?.nodeId || null;
+  const connectedIds = new Set<string>();
+  if (focusNodeId) connectedIds.add(focusNodeId);
+  if (activeTimelineItem?.sourceId && !selectedId) connectedIds.add(activeTimelineItem.sourceId);
+  edges.forEach((e) => {
+    if (e.source === focusNodeId) connectedIds.add(e.target);
+    if (e.target === focusNodeId) connectedIds.add(e.source);
+  });
+
+  const plainStory = activeTimelineItem
+    ? getPlainEnglishStory(activeTimelineItem.title, activeTimelineItem.narrative, activeTimelineItem.kind === 'bridge')
+    : null;
 
   return (
     <div className="rounded-xl bg-[#111318] border border-[#262B35] p-4 space-y-3 animate-panel">
-      {/* Header + Obsidian Documentary Playback Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* Header + Cluster Focus Pills + Documentary Playback Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <span className="text-sm font-semibold text-slate-100">
-            Animated Emergence Discovery Graph (Obsidian Timeline Mode)
+            Animated Emergence Discovery Graph (Story Mode)
           </span>
           <div className="text-[11px] font-mono-num text-slate-400">
-            Step {cursor + 1} / {timeline.length} · {nodes.length} nodes · {edges.length} evidence links
+            Step {cursor + 1} / {Math.max(1, filteredTimeline.length)} · Click any node to spotlight its exact cause-and-effect links
           </div>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => {
@@ -506,7 +679,7 @@ export const DiscoveryNetworkGraph: React.FC<{
             type="button"
             onClick={() => {
               setPlaying(false);
-              setCursor((c) => (c + 1) % timeline.length);
+              setCursor((c) => (filteredTimeline.length ? (c + 1) % filteredTimeline.length : 0));
             }}
             className="p-1.5 rounded bg-[#181B21] border border-[#2A2F3A] text-slate-300 hover:border-cyan-400"
           >
@@ -514,21 +687,49 @@ export const DiscoveryNetworkGraph: React.FC<{
           </button>
           <button
             type="button"
-            onClick={() => setSpeedMs((s) => (s === 1400 ? 650 : 1400))}
+            onClick={() => setSpeedMs((s) => (s === 1700 ? 850 : 1700))}
             className="px-2 py-1 rounded bg-[#181B21] border border-[#2A2F3A] text-[11px] font-mono-num text-cyan-300 inline-flex items-center gap-1"
           >
             <FastForward className="w-3 h-3" />
-            {speedMs < 1000 ? '2x' : '1x'}
+            {speedMs < 1200 ? '2x' : '1x'}
           </button>
         </div>
+      </div>
+
+      {/* Topic Focus Filter Pills */}
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+        <span className="text-slate-400 mr-1">Focus Filter:</span>
+        {([
+          { id: 'ALL', label: 'All 36 Nodes' },
+          { id: 'COGNITIVE', label: 'Brain & Self (Exp 1–5)' },
+          { id: 'SOCIAL', label: 'Language & Trust (Exp 6–12)' },
+          { id: 'ECOLOGICAL', label: 'Ecology & Teamwork (Exp 13–18)' },
+          { id: 'BRIDGES', label: 'Proven Cross-Links' },
+        ] as const).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => {
+              setClusterFilter(tab.id);
+              setSelectedId(null);
+            }}
+            className={`px-2.5 py-1 rounded-md border transition ${
+              clusterFilter === tab.id
+                ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200 font-medium'
+                : 'bg-[#151820] border-[#262B35] text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
       </div>
 
       {/* Interactive Scrubber */}
       <input
         type="range"
         min={0}
-        max={Math.max(0, timeline.length - 1)}
-        value={cursor}
+        max={Math.max(0, filteredTimeline.length - 1)}
+        value={Math.min(cursor, Math.max(0, filteredTimeline.length - 1))}
         onChange={(e) => {
           setPlaying(false);
           setCursor(Number(e.target.value));
@@ -537,7 +738,7 @@ export const DiscoveryNetworkGraph: React.FC<{
       />
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-        <div className="xl:col-span-7">
+        <div className="xl:col-span-7 space-y-2">
           <svg
             viewBox={`0 0 ${layout.w} ${layout.h}`}
             className="w-full h-auto bg-[#0B0D12] rounded-xl border border-[#1E222B]"
@@ -561,8 +762,8 @@ export const DiscoveryNetworkGraph: React.FC<{
                     x2={b.x}
                     y2={b.y}
                     stroke={isCurrent ? (isBridge ? '#F59E0B' : '#22D3EE') : isBridge ? '#B45309' : '#334155'}
-                    strokeWidth={isCurrent ? 2.4 : 1.0}
-                    opacity={isCurrent ? 0.95 : 0.4}
+                    strokeWidth={isCurrent ? 2.5 : 0.9}
+                    opacity={isCurrent ? 0.95 : 0.22}
                     className={isCurrent ? 'animate-flow-edge' : ''}
                   />
                   {isCurrent && (
@@ -581,6 +782,8 @@ export const DiscoveryNetworkGraph: React.FC<{
               const isExp = n.kind === 'experiment';
               const fill = isExp ? '#1E293B' : statusColor(n.status);
               const active = focusNodeId === n.id;
+              const related = connectedIds.has(n.id);
+              const nodeOpacity = !visible ? 0.06 : related ? 1 : 0.28;
               return (
                 <g
                   key={n.id}
@@ -588,7 +791,7 @@ export const DiscoveryNetworkGraph: React.FC<{
                     setPlaying(false);
                     setSelectedId(selectedId === n.id ? null : n.id);
                   }}
-                  style={{ opacity: visible ? 1 : 0.08, transition: 'opacity 320ms ease' }}
+                  style={{ opacity: nodeOpacity, transition: 'opacity 320ms ease' }}
                   className="cursor-pointer"
                 >
                   {active && (
@@ -605,23 +808,42 @@ export const DiscoveryNetworkGraph: React.FC<{
                     stroke={active ? '#F8FAFC' : isExp ? '#38BDF8' : '#0F172A'}
                     strokeWidth={active ? 2.4 : 1.2}
                   />
-                  <text
-                    x={p.x}
-                    y={p.y + (isExp ? 23 : 18)}
-                    textAnchor="middle"
-                    fill={active ? '#F8FAFC' : '#94A3B8'}
-                    fontSize={active ? 9.5 : 8.2}
-                    className="font-mono-num select-none"
-                  >
-                    {n.label.slice(0, 22)}
-                  </text>
+                  {(related || active) && (
+                    <text
+                      x={p.x}
+                      y={p.y + (isExp ? 23 : 18)}
+                      textAnchor="middle"
+                      fill={active ? '#F8FAFC' : '#CBD5E1'}
+                      fontSize={active ? 9.8 : 8.4}
+                      fontWeight={active ? 600 : 400}
+                      className="font-mono-num select-none"
+                    >
+                      {n.label.slice(0, 24)}
+                    </text>
+                  )}
                 </g>
               );
             })}
           </svg>
+
+          {/* Compact Visual Key */}
+          <div className="flex flex-wrap items-center gap-3 text-[10px] font-mono-num text-slate-400 px-1">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#1E293B] border border-[#38BDF8]" /> Outer Ring = Experiment
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#14B8A6]" /> Replicated Proof
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#06B6D4]" /> Validated Finding
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#F59E0B]" /> Exploratory / Cross-Link
+            </span>
+          </div>
         </div>
 
-        {/* Live Narrated Causal Reasoning & Equation Panel */}
+        {/* Live Narrated Plain-English Story & Mathematical Proof Panel */}
         <div className="xl:col-span-5 rounded-xl bg-[#151820] border border-[#2A2F3A] p-4 space-y-3">
           {activeTimelineItem ? (
             <>
@@ -629,15 +851,63 @@ export const DiscoveryNetworkGraph: React.FC<{
                 <span className="text-[10px] font-mono-num uppercase tracking-wider px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
                   {activeTimelineItem.tag}
                 </span>
-                <span className="text-[11px] font-mono-num text-slate-400">
-                  Sequence #{cursor + 1}
-                </span>
+                <div className="inline-flex rounded-md bg-[#0F1218] border border-[#252B37] p-0.5 text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() => setStoryMode('plain')}
+                    className={`px-2 py-0.5 rounded ${storyMode === 'plain' ? 'bg-cyan-500 text-[#091015] font-semibold' : 'text-slate-400'}`}
+                  >
+                    Plain English
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStoryMode('math')}
+                    className={`px-2 py-0.5 rounded ${storyMode === 'math' ? 'bg-cyan-500 text-[#091015] font-semibold' : 'text-slate-400'}`}
+                  >
+                    Math &amp; Telemetry
+                  </button>
+                </div>
               </div>
+
               <h3 className="text-sm font-semibold text-slate-100">{activeTimelineItem.title}</h3>
-              <p className="text-xs text-slate-300 leading-relaxed">{activeTimelineItem.narrative}</p>
-              {activeTimelineItem.formula && (
-                <MathFormula tex={activeTimelineItem.formula} label="Governing Mathematical Model" />
+
+              {storyMode === 'plain' && plainStory ? (
+                <div className="space-y-2.5 text-xs">
+                  <div className="p-2.5 rounded-lg bg-[#101319] border border-[#222732]">
+                    <div className="text-[10px] uppercase tracking-wider text-cyan-400 font-semibold flex items-center gap-1 mb-0.5">
+                      <HelpCircle className="w-3 h-3" /> What EVOLIA Tested
+                    </div>
+                    <p className="text-slate-200 leading-relaxed">{plainStory.tested}</p>
+                  </div>
+
+                  <div className="p-2.5 rounded-lg bg-[#101319] border border-[#222732]">
+                    <div className="text-[10px] uppercase tracking-wider text-teal-400 font-semibold mb-0.5">
+                      What Happened &amp; Why
+                    </div>
+                    <p className="text-slate-300 leading-relaxed">{activeTimelineItem.narrative}</p>
+                    <p className="text-slate-400 text-[11px] mt-1 leading-relaxed">{plainStory.why}</p>
+                  </div>
+
+                  <div className="p-2.5 rounded-lg bg-cyan-500/10 border border-cyan-500/30">
+                    <div className="text-[10px] uppercase tracking-wider text-cyan-300 font-semibold flex items-center gap-1 mb-0.5">
+                      <Lightbulb className="w-3 h-3" /> Explain This in 10 Seconds
+                    </div>
+                    <p className="text-slate-100 leading-relaxed font-medium">{plainStory.pitch}</p>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <p className="text-xs text-slate-300 leading-relaxed">{activeTimelineItem.narrative}</p>
+                  {activeTimelineItem.formula ? (
+                    <MathFormula tex={activeTimelineItem.formula} label="Governing Mathematical Model" />
+                  ) : (
+                    <div className="p-2.5 rounded-lg bg-[#101319] border border-[#222732] text-[11px] text-slate-400">
+                      Statistical correlation bridge derived from verified paired experimental means via Pearson r &amp; OLS regression.
+                    </div>
+                  )}
+                </div>
               )}
+
               {selectedId && (
                 <button
                   type="button"

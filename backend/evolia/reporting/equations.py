@@ -8,9 +8,9 @@ from functools import lru_cache
 from typing import Any, Dict, List
 
 import matplotlib
-
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
 
 CORE_EQUATIONS: List[Dict[str, str]] = [
     {
@@ -108,37 +108,40 @@ EXPERIMENT_FORMULAS: Dict[str, str] = {
 
 
 def render_equation_png(latex: str, eq_number: str, dpi: int = 240) -> bytes:
-    """Render a crisp typographic IEEE equation PNG with right-aligned equation number using matplotlib mathtext."""
-    fig = plt.figure(figsize=(6.8, 0.72), dpi=dpi)
-    fig.patch.set_facecolor("#FFFFFF")
-    ax = fig.add_axes([0.0, 0.0, 1.0, 1.0])
-    ax.axis("off")
-    math_str = f"${latex}$"
-    try:
-        ax.text(0.47, 0.50, math_str, fontsize=11.0, ha="center", va="center", color="#0F172A", family="serif")
-        ax.text(0.97, 0.50, f"({eq_number})", fontsize=10.0, ha="right", va="center", color="#334155", family="serif")
-        buf = io.BytesIO()
-        fig.savefig(buf, format="PNG", dpi=dpi, facecolor="#FFFFFF", bbox_inches="tight", pad_inches=0.04)
-        return buf.getvalue()
-    except Exception:
-        ax.clear()
+    """Render a crisp STIX serif IEEE equation PNG with right-aligned equation number using OO Matplotlib."""
+    with matplotlib.rc_context({"mathtext.fontset": "stix", "font.family": "serif"}):
+        fig = Figure(figsize=(4.8, 0.72), dpi=dpi, facecolor="#FFFFFF")
+        ax = fig.add_axes([0.0, 0.0, 1.0, 1.0])
         ax.axis("off")
-        ax.text(0.47, 0.50, latex, fontsize=9.5, ha="center", va="center", color="#0F172A", family="serif")
-        ax.text(0.97, 0.50, f"({eq_number})", fontsize=10.0, ha="right", va="center", color="#334155", family="serif")
-        buf = io.BytesIO()
-        fig.savefig(buf, format="PNG", dpi=dpi, facecolor="#FFFFFF", bbox_inches="tight", pad_inches=0.04)
-        return buf.getvalue()
-    finally:
-        plt.close(fig)
+        math_str = f"${latex}$"
+        try:
+            ax.text(0.45, 0.50, math_str, fontsize=11.6, ha="center", va="center", color="#0F172A", fontfamily="serif")
+            ax.text(0.985, 0.50, f"({eq_number})", fontsize=10.2, ha="right", va="center", color="#334155", fontfamily="serif")
+            canvas = FigureCanvasAgg(fig)
+            buf = io.BytesIO()
+            fig.savefig(buf, format="png", dpi=dpi, facecolor="#FFFFFF", bbox_inches="tight", pad_inches=0.03)
+            fig.clf()
+            del canvas
+            return buf.getvalue()
+        except Exception:
+            ax.clear()
+            ax.axis("off")
+            ax.text(0.45, 0.50, latex, fontsize=9.8, ha="center", va="center", color="#0F172A", fontfamily="serif")
+            ax.text(0.985, 0.50, f"({eq_number})", fontsize=10.2, ha="right", va="center", color="#334155", fontfamily="serif")
+            canvas = FigureCanvasAgg(fig)
+            buf = io.BytesIO()
+            fig.savefig(buf, format="png", dpi=dpi, facecolor="#FFFFFF", bbox_inches="tight", pad_inches=0.03)
+            fig.clf()
+            del canvas
+            return buf.getvalue()
 
 
 @lru_cache(maxsize=1)
-def render_core_equations_b64(dpi: int = 160) -> tuple[Dict[str, str], ...]:
+def render_core_equations_b64(dpi: int = 220) -> tuple[Dict[str, str], ...]:
     """Pre-render all 10 core equations once per worker and cache compact PNGs for PDF/DOCX embedding."""
     out: List[Dict[str, str]] = []
     for eq in CORE_EQUATIONS:
         png = render_equation_png(eq["latex"], eq["number"], dpi=dpi)
         out.append({**eq, "png_b64": base64.b64encode(png).decode("ascii")})
-    plt.close("all")
     gc.collect()
     return tuple(out)

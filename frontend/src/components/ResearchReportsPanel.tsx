@@ -1,7 +1,93 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Download, Edit3, FileText, Save, Sparkles } from 'lucide-react';
+import { BookOpen, CheckCircle2, Download, Edit3, Eye, FileText, Save, Sparkles } from 'lucide-react';
 import { evoliaApi } from '../api/client';
 import { MathFormula } from './MathFormula';
+
+/** Render academic prose supporting ### subheadings, - bullets, **bold**, `code`, and inline $...$ KaTeX formulas. */
+const RichIEEEProse: React.FC<{ content: string; editorial?: boolean }> = ({ content, editorial = true }) => {
+  const renderInline = (line: string) => {
+    const parts = line.split(/(\*\*[^*]+\*\*|\$[^$]+\$|`[^`]+`)/g);
+    return parts.map((part, idx) => {
+      if (!part) return null;
+      if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+        return (
+          <strong key={idx} className={editorial ? 'font-bold text-slate-900' : 'font-semibold text-slate-100'}>
+            {part.slice(2, -2)}
+          </strong>
+        );
+      }
+      if (part.startsWith('$') && part.endsWith('$') && part.length > 2) {
+        return (
+          <MathFormula
+            key={idx}
+            tex={part.slice(1, -1)}
+            display={false}
+            className={editorial ? '!text-slate-900 font-medium mx-0.5' : '!text-cyan-200 mx-0.5'}
+          />
+        );
+      }
+      if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+        return (
+          <code
+            key={idx}
+            className={
+              editorial
+                ? 'px-1 py-0.5 rounded bg-slate-100 text-slate-800 font-mono text-[11px]'
+                : 'px-1 py-0.5 rounded bg-[#181B21] text-cyan-300 font-mono text-[11px]'
+            }
+          >
+            {part.slice(1, -1)}
+          </code>
+        );
+      }
+      return <React.Fragment key={idx}>{part}</React.Fragment>;
+    });
+  };
+
+  return (
+    <div className="space-y-2">
+      {content.split('\n').map((raw, i) => {
+        const line = raw.trim();
+        if (!line) return <div key={i} className="h-1" />;
+        if (line.startsWith('### ')) {
+          return (
+            <h4
+              key={i}
+              className={`pt-2 font-bold ${
+                editorial ? 'text-[13px] text-slate-900 border-b border-slate-200 pb-0.5' : 'text-xs text-cyan-300'
+              }`}
+            >
+              {line.slice(4)}
+            </h4>
+          );
+        }
+        if (line.startsWith('- ') || line.startsWith('* ')) {
+          return (
+            <p
+              key={i}
+              className={`pl-4 relative text-justify leading-relaxed ${
+                editorial ? 'text-[12.5px] text-slate-800' : 'text-xs text-slate-300'
+              }`}
+            >
+              <span className="absolute left-1">•</span>
+              {renderInline(line.slice(2))}
+            </p>
+          );
+        }
+        return (
+          <p
+            key={i}
+            className={`text-justify leading-relaxed ${
+              editorial ? 'text-[13px] text-slate-800' : 'text-sm text-slate-200'
+            }`}
+          >
+            {renderInline(line)}
+          </p>
+        );
+      })}
+    </div>
+  );
+};
 
 const FALLBACK_IEEE_EQUATIONS = [
   { number: '1', id: 'eq_self_error', title: 'Self-Model L2 & Normalized State Error', latex: String.raw`E_{\mathrm{self}}(t) = \|\hat{\mathbf{x}}_t - \mathbf{x}_t\|_2, \quad E_{\mathrm{norm}}(t) = \frac{1}{\sqrt{d}}\|\hat{\mathbf{x}}_t - \mathbf{x}_t\|_2` },
@@ -31,6 +117,7 @@ export const ResearchReportsPanel: React.FC<{ initialExperimentKey?: string | nu
   const [exportError, setExportError] = useState<string | null>(null);
   const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
+  const [editorialView, setEditorialView] = useState(true);
 
   const loadAll = useCallback(async () => {
     const [expRes, paperRes] = await Promise.all([
@@ -124,7 +211,7 @@ export const ResearchReportsPanel: React.FC<{ initialExperimentKey?: string | nu
             Generate a Scientific Paper
           </h2>
           <p className="text-xs text-slate-400">
-            Compiles a 14-section evidence-grounded manuscript solely from verified completed experiment runs. Missing data is explicitly disclosed.
+            Compiles an authentic 14-page two-column IEEE manuscript strictly from verified experiment runs with LaTeX mathematics, 240-DPI Matplotlib plots, and missing-data disclosures.
           </p>
 
           <div>
@@ -235,18 +322,18 @@ export const ResearchReportsPanel: React.FC<{ initialExperimentKey?: string | nu
         </div>
       </aside>
 
-      {/* Main 14-Section Paper Viewer, Completeness Audit & Multi-Format Export */}
+      {/* Main 14-Page IEEE Paper Viewer, Completeness Audit & Multi-Format Export */}
       <section className="lg:col-span-8 space-y-4">
         {!activePaper ? (
           <div className="rounded-xl bg-[#181B21] border border-[#262B35] p-10 text-center text-sm text-slate-400">
-            Select experiments on the left and click <strong className="text-slate-200">Generate a Paper</strong> to build a 14-section scientific manuscript.
+            Select experiments on the left and click <strong className="text-slate-200">Generate 14-Page IEEE Paper</strong> to compile an archival manuscript.
           </div>
         ) : (
           <div className="rounded-xl bg-[#181B21] border border-[#262B35] p-5 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#262B35] pb-4">
               <div>
                 <div className="text-[11px] uppercase tracking-wider text-cyan-400 font-medium">
-                  IEEE Manuscript · {activePaper.paper_id} · {activePaper.status} · 14 Pages (Two-Column)
+                  IEEE Manuscript · {activePaper.paper_id} · {activePaper.status} · Archival Two-Column Format
                 </div>
                 <h1 className="text-lg font-semibold text-slate-100 mt-0.5">{activePaper.title}</h1>
                 <div className="text-xs text-slate-300 mt-1">
@@ -260,8 +347,20 @@ export const ResearchReportsPanel: React.FC<{ initialExperimentKey?: string | nu
                 </div>
               </div>
 
-              {/* Multi-Format Export Buttons (Blob download — never navigates tab away to Railway) */}
-              <div className="flex flex-wrap gap-2">
+              {/* View Mode + Multi-Format Export Buttons (Blob download — never navigates tab away) */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditorialView((v) => !v)}
+                  className={`px-2.5 py-1.5 rounded-lg border text-xs inline-flex items-center gap-1.5 ${
+                    editorialView
+                      ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200'
+                      : 'bg-[#111318] border-[#2A2F3A] text-slate-300'
+                  }`}
+                >
+                  {editorialView ? <Eye className="w-3.5 h-3.5" /> : <BookOpen className="w-3.5 h-3.5" />}
+                  {editorialView ? 'IEEE Print Preview' : 'Observatory View'}
+                </button>
                 {(['pdf', 'docx', 'md', 'csv', 'json'] as const).map((fmt) => (
                   <button
                     key={fmt}
@@ -287,13 +386,13 @@ export const ResearchReportsPanel: React.FC<{ initialExperimentKey?: string | nu
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs font-mono-num">
               <div className="p-2.5 rounded-lg bg-[#12151B] border border-[#242934]">
                 <div className="text-slate-400">Completeness</div>
-                <div className="text-cyan-300 font-semibold mt-0.5">
+                <div className="text-cyan-300 font-semibold mt-0.5 tabular-nums">
                   {Math.round((activePaper.completeness_score || 0) * 100)}%
                 </div>
               </div>
               <div className="p-2.5 rounded-lg bg-[#12151B] border border-[#242934]">
                 <div className="text-slate-400">Verified Runs</div>
-                <div className="text-slate-100 font-semibold mt-0.5">
+                <div className="text-slate-100 font-semibold mt-0.5 tabular-nums">
                   {activePaper.quality_checks?.provenance_run_count ?? 0}
                 </div>
               </div>
@@ -310,104 +409,272 @@ export const ResearchReportsPanel: React.FC<{ initialExperimentKey?: string | nu
               </div>
             </div>
 
-            {/* Abstract & High-DPI Embedded IEEE Figures */}
-            {activePaper.quality_checks?.abstract && (
-              <div className="p-4 rounded-xl bg-[#12151B] border border-[#242934] space-y-1.5">
-                <div className="text-xs font-semibold text-cyan-300">Abstract &amp; Index Terms</div>
-                <p className="text-xs text-slate-200 leading-relaxed">{activePaper.quality_checks.abstract}</p>
-                {activePaper.quality_checks?.index_terms && (
-                  <p className="text-[11px] italic text-slate-400">
-                    Index Terms — {activePaper.quality_checks.index_terms}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* Formal Numbered Mathematical Equations (KaTeX) */}
-            {(() => {
-              const eqs =
-                Array.isArray(activePaper.quality_checks?.equations) && activePaper.quality_checks.equations.length > 0
-                  ? activePaper.quality_checks.equations
-                  : FALLBACK_IEEE_EQUATIONS;
-              return (
-                <div className="space-y-2.5">
-                  <div className="text-xs font-semibold text-slate-200">
-                    Mathematical Formulations ({eqs.length} Numbered Equations Included in IEEE PDF &amp; DOCX)
+            {editorialView ? (
+              /* Authentic White/Archival Two-Column IEEE Print Sheet */
+              <div
+                className="rounded-xl bg-white text-slate-900 border border-slate-300 shadow-lg p-6 md:p-8 space-y-6"
+                style={{ fontFamily: 'var(--font-serif)' }}
+              >
+                {/* IEEE Centered Title & MIT-WPU Provenance */}
+                <header className="text-center border-b border-slate-300 pb-5 space-y-1.5">
+                  <h2 className="text-xl md:text-2xl font-bold leading-snug text-slate-900 max-w-3xl mx-auto">
+                    {activePaper.title}
+                  </h2>
+                  <div className="text-sm font-semibold text-slate-900 pt-1">
+                    {activePaper.author || activePaper.quality_checks?.author || 'Harsh Vipul Shah'}
                   </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                    {eqs.map((eq: any) => (
-                      <div key={eq.id} className="p-3 rounded-xl bg-[#12151B] border border-[#242934] space-y-1.5 overflow-x-auto">
-                        <MathFormula tex={eq.latex} display label={eq.title} equationNumber={eq.number} className="text-slate-100" />
+                  <div className="text-xs italic text-slate-600">
+                    {activePaper.affiliation || activePaper.quality_checks?.affiliation || 'School of Computer Engineering and Technology, MIT World Peace University, Pune, India'}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500">
+                    {activePaper.quality_checks?.email || 'harshvshah2019@gmail.com'} · Manuscript ID: {activePaper.paper_id}
+                  </div>
+                </header>
+
+                {/* Bordered IEEE Abstract Box */}
+                {activePaper.quality_checks?.abstract && (
+                  <div className="rounded bg-slate-50 border border-slate-300 border-l-4 border-l-[#0F4C81] p-4 space-y-2">
+                    <div className="text-[13px] leading-relaxed text-justify text-slate-800">
+                      <strong className="font-bold text-slate-900">Abstract—</strong>
+                      <span className="inline">
+                        <RichIEEEProse content={activePaper.quality_checks.abstract} editorial />
+                      </span>
+                    </div>
+                    {activePaper.quality_checks?.index_terms && (
+                      <p className="text-xs italic text-slate-700">
+                        <strong className="font-bold not-italic text-slate-900">Index Terms—</strong>
+                        {activePaper.quality_checks.index_terms}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* Two-Column IEEE Manuscript Body with Inline KaTeX + Edit Button */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+                  {(activePaper.sections || []).map((sec: any) => {
+                    const isEditing = editingSectionId === sec.id;
+                    return (
+                      <article key={sec.id} className="space-y-2 break-inside-avoid-column">
+                        <div className="flex items-center justify-between gap-2 border-b border-slate-300 pb-1">
+                          <h3 className="text-[13px] font-bold uppercase tracking-wide text-slate-900">
+                            {sec.title}
+                          </h3>
+                          {isEditing ? (
+                            <button
+                              onClick={() => handleSaveSection(sec.id)}
+                              className="px-2 py-0.5 rounded bg-[#0F4C81] text-white text-[11px] font-sans font-medium inline-flex items-center gap-1"
+                            >
+                              <Save className="w-3 h-3" /> Save
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => {
+                                setEditingSectionId(sec.id);
+                                setEditDraft(sec.content);
+                              }}
+                              className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-300 text-[10px] font-sans text-slate-600 hover:text-slate-900 inline-flex items-center gap-1"
+                            >
+                              <Edit3 className="w-2.5 h-2.5" /> Edit
+                            </button>
+                          )}
+                        </div>
+                        {isEditing ? (
+                          <textarea
+                            value={editDraft}
+                            onChange={(e) => setEditDraft(e.target.value)}
+                            rows={7}
+                            className="w-full p-2.5 rounded bg-slate-50 border border-[#0F4C81] text-xs font-mono text-slate-900"
+                          />
+                        ) : (
+                          <RichIEEEProse content={sec.content} editorial />
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+
+                {/* Numbered Equations Panel (STIX / KaTeX) */}
+                {(() => {
+                  const eqs =
+                    Array.isArray(activePaper.quality_checks?.equations) && activePaper.quality_checks.equations.length > 0
+                      ? activePaper.quality_checks.equations
+                      : FALLBACK_IEEE_EQUATIONS;
+                  return (
+                    <div className="border-t border-slate-300 pt-5 space-y-3">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 text-center">
+                        Formal Mathematical Governing Equations ({eqs.length} Equations)
+                      </h3>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {eqs.map((eq: any) => (
+                          <div key={eq.id} className="rounded border border-slate-300 bg-slate-50 px-3 py-2">
+                            <MathFormula
+                              tex={eq.latex}
+                              display
+                              label={eq.title}
+                              equationNumber={eq.number}
+                              className="!bg-transparent !border-0 !p-0 [&_div]:!text-slate-900 [&_span]:!text-slate-700"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Embedded 240-DPI Matplotlib IEEE Figures */}
+                {Array.isArray(activePaper.quality_checks?.figures) && activePaper.quality_checks.figures.length > 0 && (
+                  <div className="border-t border-slate-300 pt-5 space-y-4">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 text-center">
+                      Embedded 240-DPI Scientific Figures ({activePaper.quality_checks.figures.length} Publication Plots)
+                    </h3>
+                    <div className="grid grid-cols-1 gap-4">
+                      {activePaper.quality_checks.figures.filter((fig: any) => fig.png_b64).map((fig: any) => (
+                        <figure key={fig.id} className="rounded border border-slate-300 bg-white p-3 space-y-2">
+                          <img
+                            src={`data:image/png;base64,${fig.png_b64}`}
+                            alt={fig.title}
+                            className="w-full rounded"
+                          />
+                          <figcaption className="text-xs italic text-slate-700 text-center leading-snug">
+                            {fig.caption}
+                          </figcaption>
+                        </figure>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Authentic Scholarly IEEE Tables */}
+                {Array.isArray(activePaper.quality_checks?.tables) && activePaper.quality_checks.tables.length > 0 && (
+                  <div className="border-t border-slate-300 pt-5 space-y-5 font-sans">
+                    {activePaper.quality_checks.tables.map((tbl: any) => (
+                      <div key={tbl.id} className="space-y-1.5 overflow-x-auto">
+                        <div className="text-xs font-bold text-slate-900 text-center">{tbl.title}</div>
+                        <table className="w-full text-[11px] border-collapse tabular-nums">
+                          <thead>
+                            <tr className="bg-slate-900 text-white text-left">
+                              {(tbl.headers || []).map((h: string, hi: number) => (
+                                <th key={hi} className="px-2.5 py-1.5 font-semibold">
+                                  {h}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(tbl.rows || []).map((row: any[], ri: number) => (
+                              <tr key={ri} className={ri % 2 === 1 ? 'bg-slate-50 border-b border-slate-200' : 'bg-white border-b border-slate-200'}>
+                                {row.map((cell, ci) => (
+                                  <td key={ci} className="px-2.5 py-1 text-slate-800">
+                                    {cell}
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       </div>
                     ))}
                   </div>
-                </div>
-              );
-            })()}
+                )}
+              </div>
+            ) : (
+              /* Dark Observatory Manuscript View */
+              <div className="space-y-4">
+                {activePaper.quality_checks?.abstract && (
+                  <div className="p-4 rounded-xl bg-[#12151B] border border-[#242934] space-y-1.5">
+                    <div className="text-xs font-semibold text-cyan-300">Abstract &amp; Index Terms</div>
+                    <RichIEEEProse content={activePaper.quality_checks.abstract} editorial={false} />
+                    {activePaper.quality_checks?.index_terms && (
+                      <p className="text-[11px] italic text-slate-400">
+                        Index Terms — {activePaper.quality_checks.index_terms}
+                      </p>
+                    )}
+                  </div>
+                )}
 
-            {Array.isArray(activePaper.quality_checks?.figures) && activePaper.quality_checks.figures.length > 0 && (
-              <div className="space-y-2.5">
-                <div className="text-xs font-semibold text-slate-200">
-                  Embedded IEEE Figures ({activePaper.quality_checks.figures.length} High-DPI Plots Included in PDF &amp; DOCX)
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {activePaper.quality_checks.figures.filter((fig: any) => fig.png_b64).map((fig: any) => (
-                    <div key={fig.id} className="p-3 rounded-xl bg-[#12151B] border border-[#242934] space-y-2">
-                      <img
-                        src={`data:image/png;base64,${fig.png_b64}`}
-                        alt={fig.title}
-                        className="w-full rounded border border-[#2A2F3A] bg-white"
-                      />
-                      <p className="text-[11px] text-slate-400 leading-snug">{fig.caption}</p>
+                {(() => {
+                  const eqs =
+                    Array.isArray(activePaper.quality_checks?.equations) && activePaper.quality_checks.equations.length > 0
+                      ? activePaper.quality_checks.equations
+                      : FALLBACK_IEEE_EQUATIONS;
+                  return (
+                    <div className="space-y-2.5">
+                      <div className="text-xs font-semibold text-slate-200">
+                        Mathematical Formulations ({eqs.length} Numbered Equations Included in IEEE PDF &amp; DOCX)
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                        {eqs.map((eq: any) => (
+                          <div key={eq.id} className="p-3 rounded-xl bg-[#12151B] border border-[#242934] space-y-1.5 overflow-x-auto">
+                            <MathFormula tex={eq.latex} display label={eq.title} equationNumber={eq.number} className="text-slate-100" />
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                  ))}
+                  );
+                })()}
+
+                {Array.isArray(activePaper.quality_checks?.figures) && activePaper.quality_checks.figures.length > 0 && (
+                  <div className="space-y-2.5">
+                    <div className="text-xs font-semibold text-slate-200">
+                      Embedded IEEE Figures ({activePaper.quality_checks.figures.length} High-DPI Plots Included in PDF &amp; DOCX)
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {activePaper.quality_checks.figures.filter((fig: any) => fig.png_b64).map((fig: any) => (
+                        <div key={fig.id} className="p-3 rounded-xl bg-[#12151B] border border-[#242934] space-y-2">
+                          <img
+                            src={`data:image/png;base64,${fig.png_b64}`}
+                            alt={fig.title}
+                            className="w-full rounded border border-[#2A2F3A] bg-white"
+                          />
+                          <p className="text-[11px] text-slate-400 leading-snug">{fig.caption}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-3">
+                  {(activePaper.sections || []).map((sec: any) => {
+                    const isEditing = editingSectionId === sec.id;
+                    return (
+                      <div key={sec.id} className="p-4 rounded-xl bg-[#12151B] border border-[#242934] space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-sm font-semibold text-cyan-300">{sec.title}</h3>
+                          {isEditing ? (
+                            <button
+                              onClick={() => handleSaveSection(sec.id)}
+                              className="px-2.5 py-1 rounded bg-cyan-500 text-[#091015] text-xs font-semibold inline-flex items-center gap-1"
+                            >
+                              <Save className="w-3 h-3" /> Save
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => {
+                                setEditingSectionId(sec.id);
+                                setEditDraft(sec.content);
+                              }}
+                              className="px-2 py-1 rounded bg-[#181B21] border border-[#2A2F3A] text-xs text-slate-300 hover:border-cyan-400 inline-flex items-center gap-1"
+                            >
+                              <Edit3 className="w-3 h-3" /> Edit
+                            </button>
+                          )}
+                        </div>
+                        {isEditing ? (
+                          <textarea
+                            value={editDraft}
+                            onChange={(e) => setEditDraft(e.target.value)}
+                            rows={6}
+                            className="w-full p-2.5 rounded-lg bg-[#0F1115] border border-cyan-500/40 text-xs font-mono-num text-slate-100"
+                          />
+                        ) : (
+                          <RichIEEEProse content={sec.content} editorial={false} />
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
-
-            {/* Editable IEEE Chapters */}
-            <div className="space-y-3">
-              {(activePaper.sections || []).map((sec: any) => {
-                const isEditing = editingSectionId === sec.id;
-                return (
-                  <div key={sec.id} className="p-4 rounded-xl bg-[#12151B] border border-[#242934] space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-sm font-semibold text-cyan-300">{sec.title}</h3>
-                      {isEditing ? (
-                        <button
-                          onClick={() => handleSaveSection(sec.id)}
-                          className="px-2.5 py-1 rounded bg-cyan-500 text-[#091015] text-xs font-semibold inline-flex items-center gap-1"
-                        >
-                          <Save className="w-3 h-3" /> Save
-                        </button>
-                      ) : (
-                        <button
-                          onClick={() => {
-                            setEditingSectionId(sec.id);
-                            setEditDraft(sec.content);
-                          }}
-                          className="px-2 py-1 rounded bg-[#181B21] border border-[#2A2F3A] text-xs text-slate-300 hover:border-cyan-400 inline-flex items-center gap-1"
-                        >
-                          <Edit3 className="w-3 h-3" /> Edit
-                        </button>
-                      )}
-                    </div>
-                    {isEditing ? (
-                      <textarea
-                        value={editDraft}
-                        onChange={(e) => setEditDraft(e.target.value)}
-                        rows={6}
-                        className="w-full p-2.5 rounded-lg bg-[#0F1115] border border-cyan-500/40 text-xs font-mono-num text-slate-100"
-                      />
-                    ) : (
-                      <div className="text-sm text-slate-200 whitespace-pre-line leading-relaxed">
-                        {sec.content}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
           </div>
         )}
       </section>

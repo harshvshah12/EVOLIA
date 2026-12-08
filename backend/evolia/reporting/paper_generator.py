@@ -106,16 +106,43 @@ def generate_research_paper(
         f"This paper presents EVOLIA, a strictly stratified artificial-life laboratory integrating deterministic world physics, modular neural policies "
         f"(Clipped PPO, GRU-PPO, MAPPO, NEAT, Ensemble World Models, and Graph Attention networks), explicit internal self-representation (SelfModelState), "
         f"confidence calibration (MetacognitionState), and non-conscious Valence-Arousal-Dominance (VAD) affective control. "
-        f"Across {n_exps_with_data} completed experimental protocols and {n_total_runs} deterministic simulation runs evaluated under invariant auditing, "
-        f"{validated_count} experiments reached statistical significance (Welch p < 0.05), {exploratory_count} yielded exploratory directional effects, "
-        f"and {inconclusive_count} remain inconclusive or observational. Automated cross-experiment synthesis across {len(avail_cross)} structured domain pairs "
-        f"quantifies how personality variance drives role specialization (r = +0.9533 where observed) and cooperation amplifies collective synergy. "
-        f"All statistical claims, 5-layer explainability narratives, and missing-evidence disclosures are computed strictly from verified SQLite telemetry."
+        f"Across $K = {n_exps_with_data}$ completed experimental protocols and $N = {n_total_runs}$ deterministic simulation runs evaluated under invariant auditing, "
+        f"${validated_count}$ experiments reached statistical significance (Welch $p < 0.05$), ${exploratory_count}$ yielded exploratory directional effects, "
+        f"and ${inconclusive_count}$ remain inconclusive or observational. Automated cross-experiment synthesis across ${len(avail_cross)}$ structured domain pairs "
+        f"quantifies how personality variance drives role specialization and how cooperative coordination amplifies collective synergy. "
+        f"All statistical claims, five-layer explainability narratives, and missing-evidence disclosures are derived strictly from verified SQLite telemetry."
     )
     index_terms = (
         "Artificial life, self-modeling, metacognition, reinforcement learning, emergent communication, "
         "theory of mind, collective intelligence, 2x2 factorial design, reproducible simulation."
     )
+
+    _METRIC_MATH = {
+        "self_error": r"$E_{\mathrm{self}}$",
+        "pred_error": r"$E_{\mathrm{pred}}$",
+        "brier_score": r"$\mathrm{Brier}$",
+        "ece": r"$\mathrm{ECE}$",
+        "avg_fitness": r"$\bar{F}$",
+        "survival_rate": r"$S_{\mathrm{surv}}$",
+        "avg_intelligence": r"$I_{\mathrm{cog}}$",
+        "cognitive_complexity": r"$C_{\mathrm{cog}}$",
+        "brain_energy_cost": r"$E_{\mathrm{brain}}$",
+        "memory_utilization": r"$U_{\mathrm{mem}}$",
+        "signal_accuracy": r"$\mathrm{Acc}_{\mathrm{sig}}$",
+        "mutual_information_ise": r"$I(S;E)$",
+        "cooperation_ratio": r"$R_{\mathrm{coop}}$",
+        "gini_energy": r"$G$",
+        "false_belief_asymmetry": r"$\Delta_{\mathrm{FB}}$",
+        "avg_trust": r"$\bar{\tau}_{\mathrm{trust}}$",
+        "inventions": r"$N_{\mathrm{inv}}$",
+        "structures": r"$N_{\mathrm{struct}}$",
+        "qd_coverage": r"$Q_{\mathrm{MAP}}$",
+        "shannon_h": r"$H'$",
+        "simpson_d": r"$D$",
+        "genetic_diversity": r"$D_{\mathrm{gen}}$",
+        "role_specialization_entropy": r"$H_{\mathrm{role}}$",
+        "collective_gain_gc": r"$G_c$",
+    }
 
     # Helper to format per-domain experimental chapters cleanly with full tables + 5-layer explainability
     def _build_domain_block(domain_name: str, fig_ref: str) -> str:
@@ -132,34 +159,37 @@ def generate_research_paper(
                 continue
             an = analyses[k]
             ex = explainabilities[k]
-            lines.append(f"**Protocol & Verdict:** {len(sp['groups'])} experimental conditions across {an['total_runs']} runs — **{an['hypothesis_verdict']}**. {an['verdict_rationale']}")
-            # Group means + 95% CIs
+            lines.append(f"**Protocol & Verdict:** ${len(sp['groups'])}$ experimental conditions across $N = {an['total_runs']}$ seeded runs — **{an['hypothesis_verdict']}**. {an['verdict_rationale']}")
+            # Group means + 95% CIs formatted with mathematical symbols
             for gname, gstats in an["group_stats"].items():
                 cols = []
                 for mk in sp["primary_metrics"][:4]:
                     if mk in gstats:
                         gm = gstats[mk]
-                        cols.append(f"{mk}={gm['mean']:.4f} [CI: {gm['ci_95_low']:.3f}, {gm['ci_95_high']:.3f}]")
+                        mlbl = _METRIC_MATH.get(mk, mk.replace("_", " "))
+                        cols.append(f"{mlbl} $= {gm['mean']:.4f}$ ($95\\%$ CI $[{gm['ci_95_low']:.3f},\\; {gm['ci_95_high']:.3f}]$)")
                 n_val = gstats[next(iter(gstats))]["n"] if gstats else 0
-                lines.append(f"- {gname} (n={n_val}): " + "; ".join(cols))
+                lines.append(f"- **{gname}** ($n = {n_val}$): " + "; ".join(cols) + ".")
             for cmp in an["pairwise_comparisons"][:4]:
+                mlbl = _METRIC_MATH.get(cmp["metric"], cmp["metric"].replace("_", " "))
                 lines.append(
-                    f"  * Contrast {cmp['treatment_group']} vs {cmp['baseline_group']} ({cmp['metric']}): "
-                    f"Delta={cmp['delta_mean']:+.4f}, Cohen's d={cmp['cohens_d']:.3f}, Welch p={cmp['p_value']:.4f}."
+                    f"- **Contrast ({cmp['treatment_group']} vs. {cmp['baseline_group']})** on {mlbl}: "
+                    f"$\\Delta\\mu = {cmp['delta_mean']:+.4f}$, Cohen's $d = {cmp['cohens_d']:.3f}$, Welch $p = {cmp['p_value']:.4f}$."
                 )
             if an.get("factorial_2x2"):
                 f2 = an["factorial_2x2"]
                 lines.append(
-                    f"  * 2x2 Factorial Breakdown: Y(0,0)={f2['y_00_sm_off_em_off']:.4f}, Y(1,0)={f2['y_10_sm_on_em_off']:.4f}, "
-                    f"Y(0,1)={f2['y_01_sm_off_em_on']:.4f}, Y(1,1)={f2['y_11_sm_on_em_on']:.4f}; "
-                    f"Main_SM={f2['main_effect_self_model']:+.4f}, Main_Em={f2['main_effect_emotion']:+.4f}, Interaction AB={f2['interaction_ab']:+.4f}."
+                    f"- **$2\\times 2$ Factorial Interaction:** $\\bar{{Y}}_{{00}} = {f2['y_00_sm_off_em_off']:.4f}$, $\\bar{{Y}}_{{10}} = {f2['y_10_sm_on_em_off']:.4f}$, "
+                    f"$\\bar{{Y}}_{{01}} = {f2['y_01_sm_off_em_on']:.4f}$, $\\bar{{Y}}_{{11}} = {f2['y_11_sm_on_em_on']:.4f}$; "
+                    f"main effects $\\alpha_{{\\mathrm{{SM}}}} = {f2['main_effect_self_model']:+.4f}$, $\\beta_{{\\mathrm{{VAD}}}} = {f2['main_effect_emotion']:+.4f}$, "
+                    f"interaction $AB = {f2['interaction_ab']:+.4f}$."
                 )
             # Embed 5-Layer Explainability Layers 1, 2, 3, and 5 cleanly
             for lyr in ex["layers"]:
                 if lyr["layer"] in (1, 2, 3, 5):
-                    lines.append(f"  * [Explainability L{lyr['layer']} - {lyr['title']}]: {lyr['body']}")
+                    lines.append(f"- **Explainability L{lyr['layer']} ({lyr['title']}):** {lyr['body']}")
             lines.append("")
-        lines.append(f"Quantitative visual profiles for this domain are plotted in {fig_ref}.")
+        lines.append(f"Quantitative visual profiles for this domain are presented in {fig_ref}.")
         return "\n".join(lines)
 
     cross_lines: List[str] = []
@@ -167,24 +197,25 @@ def generate_research_paper(
         if c["status"] == "available" and c.get("stats"):
             st = c["stats"]
             cross_lines.append(
-                f"- **{c['title']}** (n={st['n']}): Pearson r = {st['pearson_r']:+.4f}, R^2 = {st['r_squared']:.4f}, "
-                f"OLS slope = {st['slope']:+.4f}, intercept = {st['intercept']:+.4f}, p = {st['p_value']:.4f}. {c['note']}"
+                f"- **{c['title']}** ($n = {st['n']}$): Pearson $r = {st['pearson_r']:+.4f}$, $R^2 = {st['r_squared']:.4f}$, "
+                f"OLS slope $\\beta_1 = {st['slope']:+.4f}$, intercept $\\beta_0 = {st['intercept']:+.4f}$, $p = {st['p_value']:.4f}$. {c['note']}"
             )
         else:
-            cross_lines.append(f"- **{c['title']}**: {c['note']}")
+            cross_lines.append(f"- **{c['title']}:** {c['note']}")
 
     finding_lines = [
-        f"- [{f['status']}] {f['title']} (confidence={f['confidence']}, runs={len(f['evidence_runs'])}, "
-        f"d={f['effect_size'] if f['effect_size'] is not None else 'N/A'}, p={f['p_value'] if f['p_value'] is not None else 'N/A'}): {f['limitations']}"
+        f"- **[{f['status']}] {f['title']}** (confidence $= {f['confidence']}$, runs $n = {len(f['evidence_runs'])}$, "
+        + (f"$d = {f['effect_size']:.3f}$, " if isinstance(f.get("effect_size"), (int, float)) else "$d = \\mathrm{N/A}$, ")
+        + (f"$p = {f['p_value']:.4f}$): " if isinstance(f.get("p_value"), (int, float)) else "$p = \\mathrm{N/A}$): ")
+        + f"{f['limitations']}"
         for f in discovery.get("findings", [])
     ]
 
     missing_names = [f"Exp {m['number']} ({m['title']})" for m in missing_specs]
-    run_ledger_lines = [
-        f"{r['run_id']} | {r['experiment_key'][:16]} | {r['group_name'][:20]} | s={r['seed']} | "
-        f"Fit={(r.get('summary') or {}).get('final_metrics', {}).get('avg_fitness', 'N/A')}"
-        for r in completed[:24]
-    ]
+    run_ledger_summary = (
+        f"Complete execution records for all $N = {len(completed)}$ audited runs are summarized in Table III (first $24$ chronological signatures shown; full dataset exportable via CSV/JSON). "
+        f"Every record binds a deterministic PRNG seed, an experiment group configuration, and verified terminal invariant flags."
+    )
 
     sections: List[Dict[str, Any]] = [
         {
@@ -227,17 +258,17 @@ def generate_research_paper(
             "title": "III. Simulation Engine & Physical Invariants",
             "editable": True,
             "content": (
-                "The EVOLIA world engine simulates a spherical planetary manifold parameterized on longitudinal-wrapping grids (64x64 persistent "
-                "world; 40x40 controlled ablation chambers) across 10 ecological biomes: Deep Ocean, River, Grassland, Forest, Valley, Mountain, "
-                "Cave, Arid Desert, Coast/Harbor, and Polar Ice. Terrain elevation and moisture fields follow multi-octave spherical fractal noise "
-                "calibrated so approximately 54% of surface area forms continuous oceans separating continental landmasses.\n\n"
-                "Physical resource conservation laws prevent neural policies from bypassing metabolic accounting. Basal metabolism scales super-linearly "
-                "with body size (0.34 * size^1.1 / efficiency), while active synaptic weights exact continuous brain energy taxation (E_brain). "
-                "Hydration decays dynamically with global climate temperature and rainfall shifts, and hazard damage is mitigated physically only when "
-                "organisms occupy validated shelter structures or crafted coastal vessels.\n\n"
-                f"Automated post-run invariant checks verify zero negative energy reservoirs, valid population caps, finite neural gradients, "
-                f"and strict birth-death ledger consistency. Aggregate invariant pass status across all {n_total_runs} included runs: "
-                f"{'100% PASS' if invariants_all else 'VIOLATIONS FLAGGED'}. Fig. 1 illustrates the system control boundary."
+                f"The EVOLIA world engine simulates a spherical planetary manifold parameterized on longitudinal-wrapping toroidal grids ($64 \\times 64$ persistent "
+                f"world; $40 \\times 40$ controlled ablation chambers) across $10$ ecological biomes: Deep Ocean, River, Grassland, Forest, Valley, Mountain, "
+                f"Cave, Arid Desert, Coast/Harbor, and Polar Ice. Terrain elevation and moisture fields follow multi-octave spherical fractal noise "
+                f"calibrated so approximately $54\\%$ of surface area forms continuous oceans separating continental landmasses.\n\n"
+                f"Physical resource conservation laws prevent neural policies from bypassing metabolic accounting. Basal metabolism scales super-linearly "
+                f"with body mass ($\\dot{{E}}_{{\\mathrm{{basal}}}} = 0.34\\,m^{{1.1}} / \\eta_{{\\mathrm{{eff}}}}$), while active synaptic topology exacts continuous brain energy taxation ($E_{{\\mathrm{{brain}}}}$). "
+                f"Hydration decays dynamically with global climate temperature and rainfall shifts, and hazard damage is mitigated physically only when "
+                f"organisms occupy validated shelter structures or crafted coastal vessels.\n\n"
+                f"Automated post-run invariant checks verify zero negative energy reservoirs ($E_i \\ge 0$), valid population caps, finite neural gradients, "
+                f"and strict birth-death ledger consistency. Aggregate invariant pass status across all $N = {n_total_runs}$ included runs: "
+                f"**{'100% PASS' if invariants_all else 'VIOLATIONS FLAGGED'}**. Fig. 1 illustrates the architectural control boundary."
             ),
         },
         {
@@ -246,19 +277,19 @@ def generate_research_paper(
             "title": "IV. Modular Organism Cognitive Architecture",
             "editable": True,
             "content": (
-                "Each organism pairs an evolvable genome with specialized cognitive modules benchmarked independently:\n"
-                "1) Perception & Epistemic Novelty: Compact convolutional/MLP state encoding paired with Random Network Distillation (RND) intrinsic curiosity.\n"
-                "2) Policy Backbones: Supports pure NEAT neuroevolution (frozen online weights), Clipped PPO Sparse MLPs, Recurrent GRU-PPO memory policies, "
-                "and centralized-critic Multi-Agent PPO (MAPPO) for cooperative experiments.\n"
-                "3) Memory Systems: Working memory, episodic importance-weighted recall, spatial resource mapping, and differentiable key-value action bias banks.\n"
-                "4) Social Graph Attention (GAT) & World Models: Local neighbor trust/cooperation attention plus an Ensemble World Model enabling Model Predictive Control (MPC).\n"
-                "5) Explicit SelfModelState (Actual vs. Perceived): Computes ground-truth vector x_t in [0,1]^5 separately from noisy perceived estimate x_hat_t, "
-                "yielding L2 self-error E_self = ||x_hat_t - x_t||_2, normalized error E_norm = E_self / sqrt(5), one-step prediction error E_pred, and uncertainty U_self "
-                "across configurable modes ('none', 'fixed', 'adaptive', 'evolvable').\n"
-                "6) MetacognitionState: Scores decision confidence c_t against objective outcomes via Brier Score, 10-bin Expected Calibration Error (ECE), "
-                "meta-d' Type-2 sensitivity, and Value-of-Information (VOI) triggered exploration when uncertainty exceeds risk thresholds.\n"
-                "7) Non-Conscious Affective Control (VAD): Continuous Valence [-1,1], Arousal [0,1], and Dominance [0,1] plus 8 homeostatic drives strictly labeled "
-                "'non_conscious_homeostatic_control_state' — functioning purely as policy exploration and memory-salience regulators without implying phenomenology."
+                "Each artificial organism pairs an evolvable genome with modular neural subsystems that can be independently enabled, ablated, or benchmarked:\n"
+                "- **Perception & Epistemic Novelty:** Compact convolutional/MLP sensory encoders paired with Random Network Distillation (RND) intrinsic curiosity error $r_t^{\\mathrm{RND}}$.\n"
+                "- **Policy Backbones:** Supports pure NEAT neuroevolution (frozen online weights), Clipped PPO Sparse MLPs (Eq. 5), Recurrent GRU-PPO temporal policies, "
+                "and centralized-critic Multi-Agent PPO (MAPPO) for cooperative coordination.\n"
+                "- **Memory Systems:** Working memory registers, importance-weighted episodic recall, spatial resource grids, and differentiable key-value action bias banks.\n"
+                "- **Social Graph Attention (GAT) & World Models:** Local peer trust attention ($\\alpha_{ij}$) combined with an Ensemble World Model enabling Model Predictive Control (MPC).\n"
+                "- **Explicit SelfModelState (Actual vs. Perceived):** Computes ground-truth internal vector $\\mathbf{x}_t \\in [0,1]^5$ separately from noisy perceived estimate $\\hat{\\mathbf{x}}_t$, "
+                "yielding L2 self-error $E_{\\mathrm{self}} = \\|\\hat{\\mathbf{x}}_t - \\mathbf{x}_t\\|_2$ (Eq. 1), normalized error $E_{\\mathrm{norm}} = E_{\\mathrm{self}} / \\sqrt{5}$, "
+                "one-step prediction residual $E_{\\mathrm{pred}}$, and internal uncertainty $U_{\\mathrm{self}}$ via exponential-Kalman filtering (Eq. 2) across modes (`none`, `fixed`, `adaptive`, `evolvable`).\n"
+                "- **MetacognitionState:** Calibrates confidence $c_t \\in [0,1]$ against empirical action success via Brier Score, $10$-bin Expected Calibration Error ($\\mathrm{ECE}$, Eq. 3), "
+                "Type-2 signal detection sensitivity ($\\mathrm{meta\\text{-}d'}$), and Value-of-Information ($\\mathrm{VOI}_t$, Eq. 4) exploratory querying.\n"
+                "- **Non-Conscious Affective Control (VAD):** Continuous Valence ($v_t \\in [-1,1]$), Arousal ($a_t \\in [0,1]$), and Dominance ($d_t \\in [0,1]$) with homeostatic contagion (Eq. 6), "
+                "strictly typed as non-conscious policy modulation without claiming phenomenology."
             ),
         },
         {
@@ -356,8 +387,8 @@ def generate_research_paper(
                 "[8] B. Maniscalco and H. Lau, \"A signal detection theoretic approach for estimating metacognitive sensitivity,\" Consciousness and Cognition, vol. 21, pp. 422-430, 2012.\n"
                 "[9] G. W. Brier, \"Verification of forecasts expressed in terms of probability,\" Monthly Weather Review, vol. 78, no. 1, pp. 1-3, 1950.\n"
                 "[10] C. Shannon, \"A mathematical theory of communication,\" Bell System Technical Journal, vol. 27, pp. 379-423, 1948.\n\n"
-                f"**Verified Source Run Ledger ({len(completed)} Total Completed Runs):**\n"
-                + ("\n".join(run_ledger_lines) if run_ledger_lines else "None.")
+                f"**Verified Source Run Ledger ($N = {len(completed)}$ Completed Runs):**\n"
+                + run_ledger_summary
             ),
         },
     ]
@@ -412,6 +443,25 @@ def generate_research_paper(
                     ),
                 ]
                 for sp in target_specs
+            ],
+        },
+        {
+            "id": "table3",
+            "title": "TABLE III. Representative Audited Execution Ledger (Verified Telemetry Subset)",
+            "headers": ["Run ID", "Experiment", "Condition Group", "Seed", "Mean Fitness"],
+            "rows": [
+                [
+                    r["run_id"],
+                    r["experiment_key"][:18],
+                    r["group_name"][:22],
+                    str(r["seed"]),
+                    (
+                        f"{float(r['summary']['final_metrics']['avg_fitness']):.4f}"
+                        if isinstance((r.get("summary") or {}).get("final_metrics", {}).get("avg_fitness"), (int, float))
+                        else "N/A"
+                    ),
+                ]
+                for r in completed[:24]
             ],
         },
     ]
