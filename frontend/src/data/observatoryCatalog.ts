@@ -75,7 +75,8 @@ export const OBSERVATORY_CATALOG = [
       "y": "perceived_energy",
       "z": "self_error"
     },
-    "limitations_note": "Self-model noise and calibration operate over a 5D physiological/social state summary rather than full raw recurrent activations."
+    "limitations_note": "Self-model noise and calibration operate over a 5D physiological/social state summary rather than full raw recurrent activations.",
+    "formula_latex": "E_{\\mathrm{self}}(t) = \\|\\hat{\\mathbf{x}}_t - \\mathbf{x}_t\\|_2,\\quad E_{\\mathrm{norm}}(t) = \\frac{1}{\\sqrt{5}}\\|\\hat{\\mathbf{x}}_t - \\mathbf{x}_t\\|_2,\\quad E_{\\mathrm{pred}}(t) = \\|\\hat{\\mathbf{x}}_{t\\mid t-1}-\\mathbf{x}_t\\|_2"
   },
   {
     "key": "exp02_metacognition",
@@ -130,7 +131,8 @@ export const OBSERVATORY_CATALOG = [
       "avg_fitness"
     ],
     "supports_3d": false,
-    "limitations_note": "Calibration outcomes use single-tick post-action reward polarity as binary objective correctness proxy."
+    "limitations_note": "Calibration outcomes use single-tick post-action reward polarity as binary objective correctness proxy.",
+    "formula_latex": "\\mathrm{Brier} = \\frac{1}{N}\\sum_{i=1}^{N}(c_i-y_i)^2,\\quad \\mathrm{ECE}=\\sum_{m=1}^{10}\\frac{|B_m|}{N}|\\mathrm{acc}(B_m)-\\mathrm{conf}(B_m)|,\\quad \\mathrm{VOI}_t = U_{\\mathrm{self}}(0.65+0.35h_t)"
   },
   {
     "key": "exp03_intelligence_complexity",
@@ -200,7 +202,8 @@ export const OBSERVATORY_CATALOG = [
       "y": "brain_energy_cost",
       "z": "avg_fitness"
     },
-    "limitations_note": "Synaptic complexity C_cog combines hidden width and active connection count normalized by baseline topology."
+    "limitations_note": "Synaptic complexity C_cog combines hidden width and active connection count normalized by baseline topology.",
+    "formula_latex": "C_{\\mathrm{cog}} = \\frac{|\\mathcal{E}_{\\mathrm{active}}|}{40},\\quad \\eta_{\\mathrm{cog}} = \\frac{I_{\\mathrm{cog}}}{\\max(0.02,\\;E_{\\mathrm{brain}})}"
   },
   {
     "key": "exp04_memory_learning",
@@ -252,7 +255,8 @@ export const OBSERVATORY_CATALOG = [
       "avg_fitness"
     ],
     "supports_3d": false,
-    "limitations_note": "Memory capacity evolves via genome parameters initialized within bounded ranges."
+    "limitations_note": "Memory capacity evolves via genome parameters initialized within bounded ranges.",
+    "formula_latex": "\\mathcal{L}^{\\mathrm{CLIP}}(\\theta) = \\hat{\\mathbb{E}}_t\\!\\left[\\min\\!\\left(r_t(\\theta)\\hat{A}_t,\\;\\mathrm{clip}(r_t,1-\\epsilon,1+\\epsilon)\\hat{A}_t\\right)\\right],\\quad U_{\\mathrm{mem}} = \\frac{|\\mathcal{M}_{\\mathrm{ep}}|}{C_{\\mathrm{mem}}}"
   },
   {
     "key": "exp05_emotion_affect",
@@ -319,7 +323,8 @@ export const OBSERVATORY_CATALOG = [
       "y": "arousal_mean",
       "z": "dominance_mean"
     },
-    "limitations_note": "Affective dimensions are strictly mathematical control variables labeled non_conscious_homeostatic_control_state."
+    "limitations_note": "Affective dimensions are strictly mathematical control variables labeled non_conscious_homeostatic_control_state.",
+    "formula_latex": "AB = (\\bar{Y}_{11}-\\bar{Y}_{10}) - (\\bar{Y}_{01}-\\bar{Y}_{00}),\\quad v_t = 0.72\\,v_{t-1} + 0.28\\,(v^*_t + \\kappa\\bar{v}_{\\mathcal{N}_t})"
   },
   {
     "key": "exp06_emergent_language",
@@ -363,7 +368,8 @@ export const OBSERVATORY_CATALOG = [
       "survival_rate"
     ],
     "supports_3d": false,
-    "limitations_note": "Mutual information is estimated across discrete 8-context x discrete symbol co-occurrence contingency counts."
+    "limitations_note": "Mutual information is estimated across discrete 8-context x discrete symbol co-occurrence contingency counts.",
+    "formula_latex": "I(S;E) = \\sum_{s\\in\\mathcal{S}}\\sum_{e\\in\\mathcal{E}} p(s,e)\\log_2\\!\\left(\\frac{p(s,e)}{p(s)\\,p(e)}\\right)"
   },
   {
     "key": "exp07_cooperation_tradeoff",
@@ -422,7 +428,8 @@ export const OBSERVATORY_CATALOG = [
       "y": "gini_energy",
       "z": "survival_rate"
     },
-    "limitations_note": "Gini G measures instantaneous internal organism energy distribution rather than fixed capital stocks."
+    "limitations_note": "Gini G measures instantaneous internal organism energy distribution rather than fixed capital stocks.",
+    "formula_latex": "G = \\frac{2\\sum_{i=1}^{n} i\\,e_{(i)}}{n\\sum_{i=1}^{n} e_{(i)}} - \\frac{n+1}{n},\\quad R_{\\mathrm{coop}} = \\frac{\\sum C_{ab}}{\\sum C_{ab} + \\sum K_{ab}}"
   },
   {
     "key": "exp08_theory_of_mind",
@@ -473,7 +480,8 @@ export const OBSERVATORY_CATALOG = [
       "avg_intelligence"
     ],
     "supports_3d": false,
-    "limitations_note": "False-belief asymmetry measures divergence between ego self-error and peer-estimated trust discrepancy."
+    "limitations_note": "False-belief asymmetry measures divergence between ego self-error and peer-estimated trust discrepancy.",
+    "formula_latex": "\\Delta_{\\mathrm{FB}} = E_{\\mathrm{self}}\\!\\left(1 - 0.35\\,R_{\\mathrm{coop}}\\right),\\quad \\mathbf{h}^{\\mathrm{GAT}}_i = \\sigma\\!\\left(\\sum_{j\\in\\mathcal{N}_i}\\alpha_{ij}\\mathbf{W}\\mathbf{f}_j\\right)"
   },
   {
     "key": "exp09_personality_identity",
@@ -513,7 +521,8 @@ export const OBSERVATORY_CATALOG = [
       "avg_fitness"
     ],
     "supports_3d": false,
-    "limitations_note": "Behavioral identity consistency uses action-entropy dispersion across surviving cohorts."
+    "limitations_note": "Behavioral identity consistency uses action-entropy dispersion across surviving cohorts.",
+    "formula_latex": "H_{\\mathrm{role}} = -\\sum_{r} p_r \\ln p_r,\\quad D_{\\mathrm{beh}} = 0.6\\,D_{\\mathrm{gen}} + 0.4\\,H_{\\mathrm{role}}"
   },
   {
     "key": "exp10_cultural_evolution",
@@ -560,7 +569,8 @@ export const OBSERVATORY_CATALOG = [
       "avg_intelligence"
     ],
     "supports_3d": false,
-    "limitations_note": "Cultural inheritance tracks verified blueprint propagation and structure construction events."
+    "limitations_note": "Cultural inheritance tracks verified blueprint propagation and structure construction events.",
+    "formula_latex": "Q_{\\mathrm{cult}} = \\frac{|\\mathcal{C}_{\\mathrm{occupied}}|}{|\\mathcal{C}_{\\mathrm{archive}}|},\\quad N_{\\mathrm{adopt}}(t) = \\sum_{k} A_k(t)"
   },
   {
     "key": "exp11_deception_honesty",
@@ -604,7 +614,8 @@ export const OBSERVATORY_CATALOG = [
       "survival_rate"
     ],
     "supports_3d": false,
-    "limitations_note": "Deception proxy reflects competitive mismatch events relative to communicated context consistency."
+    "limitations_note": "Deception proxy reflects competitive mismatch events relative to communicated context consistency.",
+    "formula_latex": "\\rho_{\\mathrm{dec}} = (1 - \\mathrm{Acc}_{\\mathrm{sig}})\\cdot 0.45 + 0.12\\,\\mathrm{Rate}_{\\mathrm{conflict}}"
   },
   {
     "key": "exp12_social_relationships",
@@ -651,7 +662,8 @@ export const OBSERVATORY_CATALOG = [
       "survival_rate"
     ],
     "supports_3d": false,
-    "limitations_note": "Contagion operates strictly through neighbor mean valence weighted blending (contagion_strength=0.28)."
+    "limitations_note": "Contagion operates strictly through neighbor mean valence weighted blending (contagion_strength=0.28).",
+    "formula_latex": "v_i(t+1) = (1-\\gamma)v_i(t) + \\gamma\\left[(1-\\kappa)v^*_i + \\kappa\\frac{1}{|\\mathcal{N}_i|}\\sum_{j\\in\\mathcal{N}_i}v_j(t)\\right]"
   },
   {
     "key": "exp13_biodiversity_coevolution",
@@ -697,7 +709,8 @@ export const OBSERVATORY_CATALOG = [
       "survival_rate"
     ],
     "supports_3d": false,
-    "limitations_note": "Species classification tracks genomic cosine/L1 divergence threshold in TaxonomyTracker."
+    "limitations_note": "Species classification tracks genomic cosine/L1 divergence threshold in TaxonomyTracker.",
+    "formula_latex": "H' = -\\sum_{k=1}^{K} p_k \\ln p_k,\\quad D = 1 - \\sum_{k=1}^{K} p_k^2"
   },
   {
     "key": "exp14_ecosystem_resilience",
@@ -757,7 +770,8 @@ export const OBSERVATORY_CATALOG = [
       "y": "structures",
       "z": "survival_rate"
     },
-    "limitations_note": "Volatility perturbation injects periodic resource/hazard cycling every 18 ticks."
+    "limitations_note": "Volatility perturbation injects periodic resource/hazard cycling every 18 ticks.",
+    "formula_latex": "T_{\\mathrm{recovery}} = \\min\\{t > t_{\\mathrm{shock}} : N(t) \\ge 0.85\\,N_0\\} - t_{\\mathrm{crash}}"
   },
   {
     "key": "exp15_exploration_curiosity",
@@ -801,7 +815,8 @@ export const OBSERVATORY_CATALOG = [
       "survival_rate"
     ],
     "supports_3d": false,
-    "limitations_note": "Information gain tracks visited-biome breadth and MAP-Elites cell discovery expansion."
+    "limitations_note": "Information gain tracks visited-biome breadth and MAP-Elites cell discovery expansion.",
+    "formula_latex": "\\mathrm{IG} = 0.55\\,Q_{\\mathrm{MAP\\text{-}Elites}} + 0.45\\,\\frac{|\\mathcal{B}_{\\mathrm{visited}}|}{10},\\quad r^{\\mathrm{RND}}_t = \\|\\hat{f}_\\phi(o_t) - f_{\\bar{\\phi}}(o_t)\\|_2^2"
   },
   {
     "key": "exp16_division_of_labor",
@@ -844,7 +859,8 @@ export const OBSERVATORY_CATALOG = [
       "avg_fitness"
     ],
     "supports_3d": false,
-    "limitations_note": "Role specialization derives from skill divergence across foraging, construction, communication, and innovation."
+    "limitations_note": "Role specialization derives from skill divergence across foraging, construction, communication, and innovation.",
+    "formula_latex": "H_{\\mathrm{spec}} = -\\sum_{r\\in\\mathcal{R}} p(r)\\ln p(r),\\quad \\text{Role}(i) = \\arg\\max_{k} s_{i,k}"
   },
   {
     "key": "exp17_risk_perception",
@@ -892,7 +908,8 @@ export const OBSERVATORY_CATALOG = [
       "avg_fitness"
     ],
     "supports_3d": false,
-    "limitations_note": "Hazard exposure is physically computed by EnvironmentState storm/disease fields without bypass."
+    "limitations_note": "Hazard exposure is physically computed by EnvironmentState storm/disease fields without bypass.",
+    "formula_latex": "M_{\\mathrm{haz}} = \\frac{N_{\\mathrm{dead,hazard}}}{N_{\\mathrm{total}}},\\quad \\Delta H_{\\mathrm{net}} = h_t(1 - 0.75\\,S_{\\mathrm{shelter}})\\cdot 4.5"
   },
   {
     "key": "exp18_collective_intelligence",
@@ -957,6 +974,7 @@ export const OBSERVATORY_CATALOG = [
       "y": "inventions",
       "z": "collective_gain_gc"
     },
-    "limitations_note": "Collective gain G_c contrasts group-run composite task performance against isolated individual baseline mean."
+    "limitations_note": "Collective gain G_c contrasts group-run composite task performance against isolated individual baseline mean.",
+    "formula_latex": "G_c = P_{\\mathrm{group}} - \\bar{P}_{\\mathrm{ind}} + 0.15\\,R_{\\mathrm{coop}} + 0.05\\,N_{\\mathrm{inv}}"
   }
 ];

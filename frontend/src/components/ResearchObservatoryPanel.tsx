@@ -14,7 +14,9 @@ import {
 } from 'lucide-react';
 import { evoliaApi } from '../api/client';
 import { OBSERVATORY_CATALOG } from '../data/observatoryCatalog';
+import { MathFormula } from './MathFormula';
 import {
+  BoxBarComparisonChart,
   GroupTrajectoryChart,
   ReliabilityCalibrationChart,
   Scatter3DPlot,
@@ -39,14 +41,19 @@ const DOMAINS = [
 ];
 
 export const ResearchObservatoryPanel: React.FC<{
+  initialExperimentKey?: string | null;
   onNavigateToReports?: (expKey: string) => void;
-}> = ({ onNavigateToReports }) => {
+}> = ({ initialExperimentKey, onNavigateToReports }) => {
   const [experiments, setExperiments] = useState<any[]>(() =>
     OBSERVATORY_CATALOG.map((e) => ({ ...e, total_runs: 0, completed_runs: 0, active_runs: 0 }))
   );
-  const [selectedKey, setSelectedKey] = useState<string>('exp01_self_modeling');
+  const [selectedKey, setSelectedKey] = useState<string>(initialExperimentKey || 'exp01_self_modeling');
   const [subTab, setSubTab] = useState<SubTab>('overview');
   const [detail, setDetail] = useState<any | null>(null);
+
+  useEffect(() => {
+    if (initialExperimentKey) setSelectedKey(initialExperimentKey);
+  }, [initialExperimentKey]);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
   const activeKeyRef = useRef<string>(selectedKey);
@@ -186,10 +193,8 @@ export const ResearchObservatoryPanel: React.FC<{
     [detail]
   );
 
-  // Build 3D scatter points from either organism snapshots or completed run summaries
+  // Build 3D scatter points for ALL 18 experiments (custom plot_3d axes or primary_metrics fallback)
   const points3D: Scatter3DPoint[] = useMemo(() => {
-    if (!spec?.supports_3d || !spec.plot_3d) return [];
-    const { x, y, z } = spec.plot_3d;
     const snaps = detail?.organism_snapshots || [];
     if (spec.key === 'exp01_self_modeling' && snaps.length) {
       return snaps.slice(0, 120).map((s: any) => ({
@@ -199,12 +204,16 @@ export const ResearchObservatoryPanel: React.FC<{
         group: s.organism_id?.slice(0, 6) || 'Organism',
       }));
     }
+    const pm = spec?.primary_metrics || [];
+    const axX = spec?.plot_3d?.x || pm[0] || 'avg_intelligence';
+    const axY = spec?.plot_3d?.y || pm[1] || 'survival_rate';
+    const axZ = spec?.plot_3d?.z || 'avg_fitness';
     return completedRuns.map((r: any) => {
       const fm = r.summary?.final_metrics || {};
       return {
-        x: Number(fm[x] ?? 0),
-        y: Number(fm[y] ?? 0),
-        z: Number(fm[z] ?? 0),
+        x: Number(fm[axX] ?? 0),
+        y: Number(fm[axY] ?? 0),
+        z: Number(fm[axZ] ?? 0),
         group: r.group_name,
       };
     });
@@ -414,6 +423,14 @@ export const ResearchObservatoryPanel: React.FC<{
                     Completed Runs: <span className="text-slate-100 font-semibold">{completedRuns.length}</span>
                   </div>
                 </div>
+
+                {spec.formula_latex && (
+                  <MathFormula
+                    label={`Formal Mathematical Formulation — Exp ${spec.number}`}
+                    equationNumber={spec.number}
+                    tex={spec.formula_latex}
+                  />
+                )}
               </div>
             )}
 
@@ -635,19 +652,34 @@ export const ResearchObservatoryPanel: React.FC<{
                     )}
 
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                      {detail?.reliability_bins?.length > 0 && (
-                        <ReliabilityCalibrationChart bins={detail.reliability_bins} />
+                      {analysis?.group_stats && (
+                        <BoxBarComparisonChart
+                          title={`Group Distribution: ${selectedTrajectoryMetric}`}
+                          groupStats={analysis.group_stats}
+                          metricKey={selectedTrajectoryMetric}
+                        />
                       )}
-                      {spec.supports_3d && spec.plot_3d && (
-                        <Scatter3DPlot
-                          title={spec.plot_3d.title}
-                          xLabel={spec.plot_3d.x}
-                          yLabel={spec.plot_3d.y}
-                          zLabel={spec.plot_3d.z}
-                          points={points3D}
+                      {detail?.reliability_bins?.length > 0 ? (
+                        <ReliabilityCalibrationChart bins={detail.reliability_bins} />
+                      ) : (
+                        <GroupTrajectoryChart
+                          title={`Time Evolution: ${selectedTrajectoryMetric}`}
+                          runs={completedRuns}
+                          metricKey={selectedTrajectoryMetric}
                         />
                       )}
                     </div>
+
+                    <Scatter3DPlot
+                      title={
+                        spec.plot_3d?.title ||
+                        `3D Experimental Manifold (${spec.short_name})`
+                      }
+                      xLabel={spec.plot_3d?.x || spec.primary_metrics?.[0] || 'avg_intelligence'}
+                      yLabel={spec.plot_3d?.y || spec.primary_metrics?.[1] || 'survival_rate'}
+                      zLabel={spec.plot_3d?.z || 'avg_fitness'}
+                      points={points3D}
+                    />
                   </>
                 )}
               </div>
@@ -655,12 +687,19 @@ export const ResearchObservatoryPanel: React.FC<{
 
             {/* TAB 5: EXPLAINABILITY (5 LAYERS) */}
             {!loadingDetail && subTab === 'explainability' && (
-              <div className="space-y-3">
+              <div className="space-y-3 animate-panel">
                 <div className="text-xs text-slate-400">
-                  5-Layer Scientific Explainability Report synthesized strictly from recorded simulation trajectories and invariants.
+                  5-Layer Scientific Explainability Report synthesized strictly from recorded simulation trajectories, equations, and invariants.
                 </div>
+                {(detail?.explainability?.formula_latex || spec.formula_latex) && (
+                  <MathFormula
+                    label="Governing Mathematical Formulation"
+                    equationNumber={spec.number}
+                    tex={detail?.explainability?.formula_latex || spec.formula_latex}
+                  />
+                )}
                 {(detail?.explainability?.layers || []).map((layer: any) => (
-                  <div key={layer.layer} className="p-4 rounded-xl bg-[#12151B] border border-[#242934] space-y-1.5">
+                  <div key={layer.layer} className="p-4 rounded-xl bg-[#12151B] border border-[#242934] hover:border-cyan-500/35 transition-colors space-y-1.5">
                     <div className="text-xs font-semibold text-cyan-300">
                       Layer {layer.layer} · {layer.title}
                     </div>

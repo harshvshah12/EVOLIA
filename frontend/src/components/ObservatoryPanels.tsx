@@ -30,6 +30,7 @@ import {
   WorldSummary,
 } from '../types/evolia';
 import { BlueprintSVG, EmotionRadar8, MultiSeriesChart, PhylogeneticTreeSVG } from './Charts';
+import { MathFormula } from './MathFormula';
 
 const Card: React.FC<{ title?: string; subtitle?: string; children: React.ReactNode; className?: string }> = ({
   title,
@@ -37,7 +38,7 @@ const Card: React.FC<{ title?: string; subtitle?: string; children: React.ReactN
   children,
   className = '',
 }) => (
-  <section className={`bg-[#181B21] border border-[#2A2F3A] rounded-xl p-5 ${className}`}>
+  <section className={`bg-[#181B21] border border-[#2A2F3A] rounded-xl p-5 animate-panel transition-colors hover:border-[#373E4D] ${className}`}>
     {title && (
       <div className="mb-4">
         <h3 className="text-base font-semibold tracking-tight text-slate-100">{title}</h3>
@@ -403,7 +404,17 @@ export const DigitalBrainLabPanel: React.FC<{
   const firstHub: any = intelOverview?.species_hubs ? Object.values(intelOverview.species_hubs)[0] : null;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-panel">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <MathFormula
+          label="Clipped PPO Objective & Advantage Estimate"
+          tex={String.raw`\mathcal{L}^{\mathrm{CLIP}}(\theta) = \hat{\mathbb{E}}_t\!\left[\min\!\left(r_t(\theta)\hat{A}_t,\;\mathrm{clip}(r_t(\theta), 1-\epsilon, 1+\epsilon)\hat{A}_t\right)\right]`}
+        />
+        <MathFormula
+          label="Metabolic Efficiency & World-Model ECE"
+          tex={String.raw`\eta_{\mathrm{cog}} = \frac{I_{\mathrm{cog}}}{E_{\mathrm{brain}}+\delta},\quad \mathrm{ECE}=\sum_{m=1}^{M}\frac{|B_m|}{N}\left|\mathrm{acc}(B_m)-\mathrm{conf}(B_m)\right|`}
+        />
+      </div>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card
           title="Population Intelligence & Learning Trajectory"
@@ -648,7 +659,17 @@ export const EvolutionLabPanel: React.FC = () => {
   }, []);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-panel">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <MathFormula
+          label="Shannon Species Diversity & Simpson Evenness"
+          tex={String.raw`H' = -\sum_{k=1}^{K} p_k \ln p_k,\quad D = 1 - \sum_{k=1}^{K} p_k^2`}
+        />
+        <MathFormula
+          label="Allometric Metabolic Expenditure"
+          tex={String.raw`E_{\mathrm{step}} = \frac{0.34\,S_{\mathrm{body}}^{1.1}}{\eta_{\mathrm{eff}}} + 8.0\,E_{\mathrm{brain}}`}
+        />
+      </div>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card title="Interactive Phylogenetic Lineage Tree" subtitle="Speciation events triggered by genetic distance divergence">
           <PhylogeneticTreeSVG species={data?.species || []} />
@@ -711,7 +732,17 @@ export const EmotionSocialPanel: React.FC<{ onSelectOrganism: (id: string) => vo
   if (!social) return <div className="text-xs text-slate-400">Loading social & affective metrics...</div>;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-panel">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <MathFormula
+          label="Homeostatic Valence-Arousal Contagion"
+          tex={String.raw`v_t = 0.72\,v_{t-1} + 0.28\left(v^*_t + \kappa\bar{v}_{\mathcal{N}_t}\right)`}
+        />
+        <MathFormula
+          label="Symbolic Mutual Information & Trust Ratio"
+          tex={String.raw`I(S;E) = \sum_{s,e} p(s,e)\log_2\frac{p(s,e)}{p(s)p(e)},\quad R_{\mathrm{coop}} = \frac{\sum C_{ab}}{\sum C_{ab} + \sum K_{ab}}`}
+        />
+      </div>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card title="Population Affective Profile" subtitle="Mean simulated emotional state across living organisms">
           <EmotionRadar8 emotions={social.avg_emotions || {}} size={250} />
@@ -947,7 +978,17 @@ export const AnalyticsExperimentsPanel: React.FC<{ history: SimMetricsPoint[] }>
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-panel">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <MathFormula
+          label="Two-Sample Effect Size & Welch Statistic"
+          tex={String.raw`d = \frac{\bar{X}_1-\bar{X}_2}{\sqrt{\frac{1}{2}(s_1^2+s_2^2)}},\quad t = \frac{\bar{X}_1-\bar{X}_2}{\sqrt{s_1^2/n_1 + s_2^2/n_2}}`}
+        />
+        <MathFormula
+          label="95% Student-t Confidence Interval"
+          tex={String.raw`\mathrm{CI}_{0.95} = \bar{X} \pm t_{0.025,\,n-1}\,\frac{s}{\sqrt{n}}`}
+        />
+      </div>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card title="Construction, Innovation & Civilization Growth">
           <MultiSeriesChart

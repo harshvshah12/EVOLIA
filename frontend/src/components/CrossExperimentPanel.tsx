@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { GitCompare, Network, RefreshCw } from 'lucide-react';
 import { evoliaApi } from '../api/client';
-import { DiscoveryNetworkGraph } from './ResearchVisualizations';
+import { MathFormula } from './MathFormula';
+import { DiscoveryNetworkGraph, Scatter3DPlot, Scatter3DPoint } from './ResearchVisualizations';
 
 export const CrossExperimentPanel: React.FC = () => {
   const [crossData, setCrossData] = useState<any | null>(null);
@@ -31,13 +32,28 @@ export const CrossExperimentPanel: React.FC = () => {
     (f: any) => statusFilter === 'ALL' || f.status === statusFilter
   );
 
+  // Build 3D cross-domain correlation manifold across active comparisons
+  const manifoldPoints: Scatter3DPoint[] = useMemo(() => {
+    const pts: Scatter3DPoint[] = [];
+    for (const c of crossData?.comparisons || []) {
+      if (c.status !== 'available' || !c.stats) continue;
+      pts.push({
+        x: Number(c.stats.pearson_r ?? 0),
+        y: Number(c.stats.r_squared ?? 0),
+        z: 1 - Math.min(1, Number(c.stats.p_value ?? 1)),
+        group: c.title.slice(0, 22),
+      });
+    }
+    return pts;
+  }, [crossData]);
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-panel">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#181B21] border border-[#262B35] p-5">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-slate-100 flex items-center gap-2">
             <GitCompare className="w-5 h-5 text-cyan-400" />
-            Cross-Experiment Analysis &amp; Emergence Discovery Engine
+            Cross-Experiment Analysis &amp; Animated Discovery Engine
           </h1>
           <p className="text-sm text-slate-400 mt-0.5">
             12 structured cross-domain statistical comparisons computed strictly across verified runs (
@@ -54,15 +70,39 @@ export const CrossExperimentPanel: React.FC = () => {
         </button>
       </div>
 
-      {/* Discovery Graph + Automated Findings Classification */}
+      {/* Formal Cross-Experiment Mathematical Framework */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <MathFormula
+          label="Cross-Domain Linear Correlation & OLS Model"
+          equationNumber="14"
+          tex={String.raw`r = \frac{\sum_{i=1}^{n}(x_i-\bar{x})(y_i-\bar{y})}{\sqrt{\sum_{i=1}^{n}(x_i-\bar{x})^2\sum_{i=1}^{n}(y_i-\bar{y})^2}},\quad \hat{y} = \hat{\beta}_1 x + \hat{\beta}_0,\quad R^2 = r^2`}
+        />
+        <MathFormula
+          label="Two-Sample Significance & Effect Size Magnitude"
+          equationNumber="15"
+          tex={String.raw`d_{\mathrm{Cohen}} = \frac{\bar{X}_1 - \bar{X}_2}{\sqrt{\frac{1}{2}(s_1^2 + s_2^2)}},\quad t_{\mathrm{Welch}} = \frac{\bar{X}_1 - \bar{X}_2}{\sqrt{s_1^2/n_1 + s_2^2/n_2}}`}
+        />
+      </div>
+
+      {/* Full-Width Obsidian-Style Animated Discovery Graph */}
+      <DiscoveryNetworkGraph
+        nodes={discovery?.graph?.nodes || []}
+        edges={discovery?.graph?.edges || []}
+      />
+
+      {/* 3D Cross-Comparison Statistical Manifold + Filterable Findings Feed */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-7">
-          <DiscoveryNetworkGraph
-            nodes={discovery?.graph?.nodes || []}
-            edges={discovery?.graph?.edges || []}
+        <div className="lg:col-span-6">
+          <Scatter3DPlot
+            title="3D Cross-Comparison Statistical Manifold (r vs R² vs 1-p)"
+            xLabel="Pearson r"
+            yLabel="R² Fit"
+            zLabel="1 - p Sig"
+            points={manifoldPoints}
           />
         </div>
-        <div className="lg:col-span-5 rounded-xl bg-[#181B21] border border-[#262B35] p-4 space-y-3">
+
+        <div className="lg:col-span-6 rounded-xl bg-[#181B21] border border-[#262B35] p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-100 flex items-center gap-1.5">
               <Network className="w-4 h-4 text-teal-400" />
@@ -90,7 +130,7 @@ export const CrossExperimentPanel: React.FC = () => {
               </div>
             ) : (
               findings.map((f: any) => (
-                <div key={f.finding_id} className="p-3 rounded-lg bg-[#12151B] border border-[#242934] space-y-1">
+                <div key={f.finding_id} className="p-3 rounded-lg bg-[#12151B] border border-[#242934] space-y-1 transition-colors hover:border-cyan-500/40">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-slate-100">{f.title}</span>
                     <span className="text-[10px] font-mono-num px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300">
@@ -110,13 +150,23 @@ export const CrossExperimentPanel: React.FC = () => {
         </div>
       </div>
 
-      {/* 12 Specified Cross-Experiment Comparisons Grid */}
+      {/* 12 Specified Cross-Experiment Comparisons Grid with OLS Line Overlay */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {(crossData?.comparisons || []).map((cmp: any) => {
           const avail = cmp.status === 'available';
           const scatter = cmp.scatter || [];
+          const xs = scatter.map((s: any) => Number(s.x));
+          const ys = scatter.map((s: any) => Number(s.y));
+          const minX = xs.length ? Math.min(...xs) : 0;
+          const maxX = xs.length ? Math.max(minX + 1e-4, ...xs) : 1;
+          const minY = ys.length ? Math.min(...ys) : 0;
+          const maxY = ys.length ? Math.max(minY + 1e-4, ...ys) : 1;
+          const sx = (x: number) => 14 + ((x - minX) / (maxX - minX)) * 212;
+          const sy = (y: number) => 68 - ((y - minY) / (maxY - minY)) * 54;
+          const slope = Number(cmp.stats?.slope ?? 0);
+          const inter = Number(cmp.stats?.intercept ?? 0);
           return (
-            <div key={cmp.id} className="rounded-xl bg-[#181B21] border border-[#262B35] p-4 space-y-2.5 flex flex-col justify-between">
+            <div key={cmp.id} className="rounded-xl bg-[#181B21] border border-[#262B35] hover:border-cyan-500/40 transition-colors p-4 space-y-2.5 flex flex-col justify-between">
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-slate-100">{cmp.title}</h3>
@@ -147,19 +197,21 @@ export const CrossExperimentPanel: React.FC = () => {
                       <div className="text-teal-300 font-semibold">{cmp.stats.p_value}</div>
                     </div>
                   </div>
-                  {/* Mini inline scatter preview */}
                   <svg viewBox="0 0 240 80" className="w-full h-20 bg-[#111318] rounded border border-[#222732]">
-                    {scatter.map((pt: any, i: number) => {
-                      const xs = scatter.map((s: any) => s.x);
-                      const ys = scatter.map((s: any) => s.y);
-                      const minX = Math.min(...xs);
-                      const maxX = Math.max(minX + 1e-4, ...xs);
-                      const minY = Math.min(...ys);
-                      const maxY = Math.max(minY + 1e-4, ...ys);
-                      const cx = 14 + ((pt.x - minX) / (maxX - minX)) * 212;
-                      const cy = 68 - ((pt.y - minY) / (maxY - minY)) * 56;
-                      return <circle key={i} cx={cx} cy={cy} r={3} fill="#06B6D4" opacity={0.8} />;
-                    })}
+                    {scatter.length >= 2 && (
+                      <line
+                        x1={sx(minX)}
+                        y1={Math.max(6, Math.min(74, sy(slope * minX + inter)))}
+                        x2={sx(maxX)}
+                        y2={Math.max(6, Math.min(74, sy(slope * maxX + inter)))}
+                        stroke="#F59E0B"
+                        strokeWidth={1.5}
+                        strokeDasharray="4,3"
+                      />
+                    )}
+                    {scatter.map((pt: any, i: number) => (
+                      <circle key={i} cx={sx(pt.x)} cy={sy(pt.y)} r={3.2} fill="#06B6D4" opacity={0.85} />
+                    ))}
                   </svg>
                   <p className="text-[11px] text-slate-400 leading-relaxed">{cmp.note}</p>
                 </>

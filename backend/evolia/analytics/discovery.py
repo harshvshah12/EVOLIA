@@ -6,6 +6,8 @@ from typing import Any, Dict, List
 
 from ..db.database import DatabaseManager
 from ..experiments.registry import EXPERIMENT_REGISTRY
+from ..reporting.equations import EXPERIMENT_FORMULAS
+from ..reporting.explainability import DOMAIN_MECHANISM_DEEP_DIVE
 from .statistics import analyze_experiment_runs, pearson_and_ols
 
 CROSS_COMPARISON_SPECS: List[Dict[str, Any]] = [
@@ -260,6 +262,8 @@ def run_discovery_engine(db: DatabaseManager) -> Dict[str, Any]:
         findings.append(f_obj)
         db.save_research_finding(f_obj)
 
+        deep_mech = DOMAIN_MECHANISM_DEEP_DIVE.get(exp_key, {})
+        formula_ltx = EXPERIMENT_FORMULAS.get(exp_key, "")
         nodes.append(
             {
                 "id": exp_key,
@@ -267,6 +271,9 @@ def run_discovery_engine(db: DatabaseManager) -> Dict[str, Any]:
                 "kind": "experiment",
                 "domain": spec["domain"],
                 "runs": len(exp_runs),
+                "step_order": spec["number"] * 2 - 1,
+                "formula_latex": formula_ltx,
+                "reasoning": deep_mech.get("analogy", spec["scientific_question"]),
             }
         )
         nodes.append(
@@ -277,6 +284,10 @@ def run_discovery_engine(db: DatabaseManager) -> Dict[str, Any]:
                 "status": status,
                 "domain": spec["domain"],
                 "effect_size": f_obj["effect_size"],
+                "p_value": f_obj["p_value"],
+                "step_order": spec["number"] * 2,
+                "formula_latex": formula_ltx,
+                "reasoning": f"{deep_mech.get('mechanism', '')} | Evidence across {len(exp_runs)} run(s): {analysis['verdict_rationale']}",
             }
         )
         edges.append(
@@ -285,21 +296,27 @@ def run_discovery_engine(db: DatabaseManager) -> Dict[str, Any]:
                 "target": finding_id,
                 "relation": status,
                 "weight": abs(f_obj["effect_size"]) if f_obj["effect_size"] is not None else 0.2,
+                "step_order": spec["number"] * 2,
+                "explanation": f"Ablation {spec['short_name']} evaluated {len(exp_runs)} seeded runs -> {status}: {analysis['verdict_rationale']}",
             }
         )
 
     # Link cross-experiment statistical bridges
     cross = compute_cross_experiment_analyses(db)
+    cx_step = 40
     for cmp in cross["comparisons"]:
         if cmp["status"] == "available" and cmp["stats"] and cmp["stats"]["pearson_r"] is not None:
             r_val = cmp["stats"]["pearson_r"]
-            if abs(r_val) >= 0.30 and len(cmp["experiments"]) >= 2:
+            if abs(r_val) >= 0.15 and len(cmp["experiments"]) >= 2:
+                cx_step += 1
                 edges.append(
                     {
                         "source": cmp["experiments"][0],
                         "target": cmp["experiments"][1],
                         "relation": f"r={r_val:+.2f}",
                         "weight": abs(r_val),
+                        "step_order": cx_step,
+                        "explanation": f"Cross-Experiment Bridge ({cmp['title']}): Pearson r={r_val:+.4f}, R²={cmp['stats']['r_squared']:.4f}, p={cmp['stats']['p_value']:.4f} (n={cmp['stats']['n']}). {cmp['expected_relation']}",
                     }
                 )
 

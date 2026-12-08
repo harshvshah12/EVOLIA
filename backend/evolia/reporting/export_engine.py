@@ -152,6 +152,12 @@ class IEEEManuscriptPDF(FPDF):
             self.col_y += line_h
         self.col_y += spacing_after
 
+    def draw_col_equation(self, png_bytes: bytes, h_mm: float = 9.5) -> None:
+        self.ensure_col_space(h_mm + 3.0)
+        img_stream = io.BytesIO(png_bytes)
+        self.image(img_stream, x=self.active_x() + 0.5, y=self.col_y, w=self.col_w - 1.0, h=h_mm)
+        self.col_y += h_mm + 1.5
+
     def draw_full_width_figure(self, png_bytes: bytes, caption: str, max_h_mm: float = 58.0) -> None:
         if self.col == 1 or self.col_y + max_h_mm + 16 > self.y_bottom:
             self.add_page()
@@ -241,6 +247,7 @@ def export_paper_pdf(paper: Dict[str, Any]) -> bytes:
     abstract = qc.get("abstract") or ""
     index_terms = qc.get("index_terms") or "Artificial life, self-modeling, metacognition, reinforcement learning."
     figures = qc.get("figures", [])
+    equations = qc.get("equations", [])
     tables = qc.get("tables", [])
 
     pdf = IEEEManuscriptPDF(paper["title"], author, affil)
@@ -280,7 +287,14 @@ def export_paper_pdf(paper: Dict[str, Any]) -> bytes:
     pdf.col = 0
     pdf.col_y = pdf.page_col_top[1]
     fig_map = {f["id"]: f for f in figures}
+    eq_map = {e["id"]: e for e in equations}
     tbl_map = {t["id"]: t for t in tables}
+
+    def _embed_eq_group(eq_ids: List[str]) -> None:
+        for eid in eq_ids:
+            eq = eq_map.get(eid)
+            if eq and eq.get("png_b64"):
+                pdf.draw_col_equation(base64.b64decode(eq["png_b64"]), h_mm=9.2)
 
     def _embed_fig(fid: str, h_mm: float = 56.0) -> None:
         f = fig_map.get(fid)
@@ -310,27 +324,33 @@ def export_paper_pdf(paper: Dict[str, Any]) -> bytes:
             else:
                 pdf.write_col_text(clean, font_style="", font_size=8.2, line_h=3.35, align="J", spacing_after=0.75)
 
-        # Interleave rich high-DPI IEEE Figures & Tables cleanly
+        # Interleave rich high-DPI IEEE Mathematical Equations, Figures & Tables cleanly
         if sec_id == "environment_physics" and "fig1" in fig_map:
-            _embed_fig("fig1", h_mm=48.0)
+            _embed_fig("fig1", h_mm=46.0)
+        elif sec_id == "cognitive_architecture":
+            _embed_eq_group(["eq_self_error", "eq_self_kalman", "eq_brier_ece", "eq_meta_d", "eq_ppo_complexity", "eq_vad_affect"])
         elif sec_id == "core_cognitive_results":
             if "fig2" in fig_map:
-                _embed_fig("fig2", h_mm=54.0)
+                _embed_fig("fig2", h_mm=50.0)
             if "fig3" in fig_map:
-                _embed_fig("fig3", h_mm=46.0)
-        elif sec_id == "social_intelligence_results" and "fig4" in fig_map:
-            _embed_fig("fig4", h_mm=54.0)
-        elif sec_id == "ecological_collective_results" and "fig5" in fig_map:
-            _embed_fig("fig5", h_mm=54.0)
+                _embed_fig("fig3", h_mm=43.0)
+        elif sec_id == "social_intelligence_results":
+            _embed_eq_group(["eq_mutual_info", "eq_gini"])
+            if "fig4" in fig_map:
+                _embed_fig("fig4", h_mm=50.0)
+        elif sec_id == "ecological_collective_results":
+            _embed_eq_group(["eq_biodiversity", "eq_collective_gain"])
+            if "fig5" in fig_map:
+                _embed_fig("fig5", h_mm=50.0)
         elif sec_id == "cross_experiment_synthesis":
             if "table1" in tbl_map:
                 t1 = tbl_map["table1"]
                 pdf.draw_full_width_table(t1["title"], t1["headers"], t1["rows"])
             if "fig6" in fig_map:
-                _embed_fig("fig6", h_mm=50.0)
+                _embed_fig("fig6", h_mm=48.0)
         elif sec_id == "discovery_discussion":
             if "fig7" in fig_map:
-                _embed_fig("fig7", h_mm=52.0)
+                _embed_fig("fig7", h_mm=49.0)
             if "table2" in tbl_map:
                 t2 = tbl_map["table2"]
                 pdf.draw_full_width_table(t2["title"], t2["headers"], t2["rows"])
@@ -388,6 +408,7 @@ def export_paper_docx(paper: Dict[str, Any]) -> bytes:
     abstract = qc.get("abstract") or ""
     index_terms = qc.get("index_terms") or ""
     figures = qc.get("figures", [])
+    equations = qc.get("equations", [])
     tables = qc.get("tables", [])
 
     doc = Document()
@@ -432,6 +453,7 @@ def export_paper_docx(paper: Dict[str, Any]) -> bytes:
     _set_docx_two_columns(doc)
 
     fig_map = {f["id"]: f for f in figures}
+    eq_map = {e["id"]: e for e in equations}
     for sec in paper.get("sections", []):
         h = doc.add_heading(sec["title"].upper(), level=1)
         h.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -442,6 +464,16 @@ def export_paper_docx(paper: Dict[str, Any]) -> bytes:
                 p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
 
         sec_id = sec.get("id", "")
+        eq_list = {
+            "cognitive_architecture": ["eq_self_error", "eq_self_kalman", "eq_brier_ece", "eq_meta_d", "eq_ppo_complexity", "eq_vad_affect"],
+            "social_intelligence_results": ["eq_mutual_info", "eq_gini"],
+            "ecological_collective_results": ["eq_biodiversity", "eq_collective_gain"],
+        }.get(sec_id, [])
+        for eid in eq_list:
+            eq = eq_map.get(eid)
+            if eq and eq.get("png_b64"):
+                doc.add_picture(io.BytesIO(base64.b64decode(eq["png_b64"])), width=Inches(3.15))
+
         fid_list = {
             "environment_physics": ["fig1"],
             "core_cognitive_results": ["fig2", "fig3"],

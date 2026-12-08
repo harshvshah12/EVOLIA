@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
+from ..reporting.equations import EXPERIMENT_FORMULAS
+
 EXPERIMENT_REGISTRY: List[Dict[str, Any]] = [
     # ------------------------------------------------------------------
     # CORE COGNITIVE & AFFECTIVE (1 - 5)
@@ -396,6 +398,9 @@ EXPERIMENT_REGISTRY: List[Dict[str, Any]] = [
         "limitations_note": "Collective gain G_c contrasts group-run composite task performance against isolated individual baseline mean.",
     },
 ]
+
+for _exp in EXPERIMENT_REGISTRY:
+    _exp["formula_latex"] = EXPERIMENT_FORMULAS.get(_exp["key"], "")
 
 _REGISTRY_MAP: Dict[str, Dict[str, Any]] = {exp["key"]: exp for exp in EXPERIMENT_REGISTRY}
 

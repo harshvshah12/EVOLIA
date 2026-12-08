@@ -137,6 +137,9 @@ def test_prd_05_async_runner_discovery_paper_and_exports() -> None:
             disc = run_discovery_engine(tdb)
             assert len(disc["findings"]) >= 1
             assert len(disc["graph"]["nodes"]) >= 2
+            assert "step_order" in disc["graph"]["nodes"][0]
+            assert "formula_latex" in disc["graph"]["nodes"][0]
+            assert "reasoning" in disc["graph"]["nodes"][0]
 
             paper = generate_research_paper(tdb, selected_experiments=["exp01_self_modeling", "exp02_metacognition"])
             assert len(paper["sections"]) == 12
@@ -145,6 +148,7 @@ def test_prd_05_async_runner_discovery_paper_and_exports() -> None:
             assert paper["quality_checks"]["missing_evidence_disclosed"] is True
             assert "exp02_metacognition" in paper["quality_checks"]["missing_experiments"]
             assert len(paper["quality_checks"]["figures"]) == 7
+            assert len(paper["quality_checks"]["equations"]) == 10
 
             pdf_bytes = export_paper_pdf(paper)
             docx_bytes = export_paper_docx(paper)

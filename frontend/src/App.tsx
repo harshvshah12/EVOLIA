@@ -21,6 +21,7 @@ import {
   Microscope,
   Pause,
   Play,
+  Search,
   Settings,
   SkipForward,
   Sparkles,
@@ -32,6 +33,7 @@ import {
 import { connectWorldSocket, evoliaApi } from './api/client';
 import { AiObservationConsole } from './components/AiConsoleView';
 import { ArchitectureGuidePanel } from './components/ArchitectureGuidePanel';
+import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { GodModeDock } from './components/GodModeDock';
 import {
   AnalyticsExperimentsPanel,
@@ -90,7 +92,20 @@ const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: React.ComponentTyp
 export function App() {
   const [activeNav, setActiveNav] = useState<NavSection>('explorer');
   const [reportSeedExp, setReportSeedExp] = useState<string | null>(null);
+  const [researchSeedExp, setResearchSeedExp] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const [wsConnected, setWsConnected] = useState(false);
   const [httpSyncActive, setHttpSyncActive] = useState(false);
 
@@ -370,6 +385,18 @@ export function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              className="px-3 py-1.5 rounded-lg bg-[#1F232B] border border-[#2A2F3A] hover:border-cyan-400 text-xs text-slate-200 flex items-center gap-1.5 transition-colors"
+              title="Search 18 experiments, mathematical formulas, neural modules, organisms, or papers"
+            >
+              <Search className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Search Project</span>
+              <span className="hidden sm:inline text-[10px] font-mono-num text-slate-500 border border-[#2F3644] px-1 rounded">
+                Ctrl+K
+              </span>
+            </button>
             {snapshotNotice && (
               <span className="text-xs font-mono-num text-teal-300 bg-teal-500/10 border border-teal-500/30 px-2.5 py-1 rounded">
                 {snapshotNotice}
@@ -766,6 +793,7 @@ export function App() {
           {activeNav === 'research' && (
             <Suspense fallback={<div className="text-xs text-slate-400 p-6 font-mono-num">Loading Research Observatory...</div>}>
               <ResearchObservatoryPanel
+                initialExperimentKey={researchSeedExp}
                 onNavigateToReports={(expKey) => {
                   setReportSeedExp(expKey);
                   setActiveNav('reports');
@@ -797,6 +825,18 @@ export function App() {
           )}
         </main>
       </div>
+
+      {/* Global Project Search (Experiments, Formulas, Organisms, Papers) */}
+      <GlobalSearchModal
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        organisms={frame?.organisms || []}
+        onNavigate={(nav, opts) => {
+          if (opts?.experimentKey) setResearchSeedExp(opts.experimentKey);
+          if (opts?.organismId) inspectOrganism(opts.organismId);
+          setActiveNav(nav);
+        }}
+      />
 
       {/* Organism Inspection Drawer */}
       <OrganismInspectorDrawer
