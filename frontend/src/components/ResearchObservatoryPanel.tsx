@@ -51,11 +51,12 @@ export const ResearchObservatoryPanel: React.FC<{
   const [apiError, setApiError] = useState<string | null>(null);
 
   // Run configuration state
-  const [seedsText, setSeedsText] = useState('101, 202, 303');
-  const [ticks, setTicks] = useState(60);
-  const [initialPop, setInitialPop] = useState(36);
+  const [seedsText, setSeedsText] = useState('101, 202');
+  const [ticks, setTicks] = useState(50);
+  const [initialPop, setInitialPop] = useState(22);
   const [customGroups, setCustomGroups] = useState<any[]>([]);
   const [activeBatch, setActiveBatch] = useState<any | null>(null);
+  const [launching, setLaunching] = useState(false);
   const [selectedTrajectoryMetric, setSelectedTrajectoryMetric] = useState<string>('avg_fitness');
 
   const loadExperiments = useCallback(async () => {
@@ -105,10 +106,12 @@ export const ResearchObservatoryPanel: React.FC<{
     if (selectedKey) loadDetail(selectedKey);
   }, [selectedKey, loadDetail]);
 
-  // Poll active batch while running
+  // Poll active batch while running (stop cleanly if batch disappeared on server restart)
   useEffect(() => {
     if (!activeBatch || activeBatch.status !== 'running') return;
+    let cancelled = false;
     const timer = window.setInterval(async () => {
+      if (cancelled) return;
       try {
         const st = await evoliaApi.getObservatoryBatch(activeBatch.batch_id);
         setActiveBatch(st);
@@ -117,19 +120,26 @@ export const ResearchObservatoryPanel: React.FC<{
           await loadExperiments();
         }
       } catch {
-        // retry next interval
+        setActiveBatch(null);
+        await loadDetail(selectedKey);
+        await loadExperiments();
       }
-    }, 1200);
-    return () => window.clearInterval(timer);
+    }, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, [activeBatch, selectedKey, loadDetail, loadExperiments]);
 
   const handleLaunch = async () => {
+    if (launching || activeBatch?.status === 'running') return;
+    setLaunching(true);
     setApiError(null);
     const parsedSeeds = seedsText
       .split(',')
       .map((s) => parseInt(s.trim(), 10))
       .filter((n) => Number.isFinite(n));
-    const seeds = parsedSeeds.length ? parsedSeeds : [101, 202, 303];
+    const seeds = parsedSeeds.length ? parsedSeeds : [101, 202];
     try {
       const started = await evoliaApi.startObservatoryBatch({
         experiment_key: selectedKey,
@@ -142,6 +152,8 @@ export const ResearchObservatoryPanel: React.FC<{
       setSubTab('live');
     } catch (err: any) {
       setApiError(`Failed to start experiment: ${err?.message || 'Backend unavailable'}`);
+    } finally {
+      setLaunching(false);
     }
   };
 
@@ -393,9 +405,9 @@ export const ResearchObservatoryPanel: React.FC<{
                     <label className="block text-xs text-slate-400 mb-1">Initial Population ({initialPop})</label>
                     <input
                       type="range"
-                      min={20}
-                      max={80}
-                      step={4}
+                      min={14}
+                      max={60}
+                      step={2}
                       value={initialPop}
                       onChange={(e) => setInitialPop(Number(e.target.value))}
                       className="w-full accent-cyan-400 mt-2"

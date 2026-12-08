@@ -1,6 +1,7 @@
 """Asynchronous Background Experiment Execution Engine with Real-Time Metrics, Invariants & Statistical Analysis."""
 from __future__ import annotations
 
+import gc
 import math
 import threading
 import uuid
@@ -167,10 +168,10 @@ def _extract_tick_metrics(world: SimulationWorld, initial_pop: int, baseline_fit
 
 
 class ExperimentRunnerManager:
-    """ThreadPool-backed asynchronous runner that persists trajectories, snapshots, stats, and progress."""
+    """ThreadPool-backed asynchronous runner (1 worker + explicit GC to fit compact container RAM)."""
 
     def __init__(self) -> None:
-        self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="evolia-exp")
+        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="evolia-exp")
         self._lock = threading.Lock()
         self._active_jobs: Dict[str, Dict[str, Any]] = {}
         self._cancel_flags: set[str] = set()
@@ -188,9 +189,9 @@ class ExperimentRunnerManager:
         if spec is None:
             raise ValueError(f"Unknown experiment: {experiment_key}")
 
-        seed_list = [int(s) for s in (seeds or [101, 202, 303])][:8]
+        seed_list = [int(s) for s in (seeds or [101, 202])][:6]
         ticks = max(20, min(400, int(ticks)))
-        initial_population = max(16, min(100, int(initial_population)))
+        initial_population = max(14, min(60, int(initial_population)))
         groups = custom_groups if custom_groups else spec["groups"]
 
         batch_id = f"batch-{uuid.uuid4().hex[:8]}"
@@ -199,7 +200,7 @@ class ExperimentRunnerManager:
             g_name = grp["group_name"]
             for s in seed_list:
                 run_id = f"run-{uuid.uuid4().hex[:8]}"
-                cfg_dict = {**grp, "seed": s, "ticks": ticks, "initial_population": initial_population}
+                cfg_dict = {**grp, "batch_id": batch_id, "seed": s, "ticks": ticks, "initial_population": initial_population}
                 db.upsert_research_run(
                     run_id=run_id,
                     experiment_key=experiment_key,
@@ -236,12 +237,32 @@ class ExperimentRunnerManager:
     def get_batch_status(self, batch_id: str, db: DatabaseManager) -> Optional[Dict[str, Any]]:
         with self._lock:
             job = self._active_jobs.get(batch_id)
-        if job is None:
+        if job is not None:
+            runs = [db.get_run_detail(rid) for rid in job["run_ids"]]
+            runs = [r for r in runs if r is not None]
+            avg_prog = sum(r["progress"] for r in runs) / max(1, len(runs))
+            return {**job, "progress": round(avg_prog, 3), "runs": runs}
+
+        # Fallback: reconstruct persisted batch runs from SQLite even across server restarts
+        persisted = [
+            r for r in db.list_research_runs(limit=120) if (r.get("config") or {}).get("batch_id") == batch_id
+        ]
+        if not persisted:
             return None
-        runs = [db.get_run_detail(rid) for rid in job["run_ids"]]
-        runs = [r for r in runs if r is not None]
-        avg_prog = sum(r["progress"] for r in runs) / max(1, len(runs))
-        return {**job, "progress": round(avg_prog, 3), "runs": runs}
+        detailed = [db.get_run_detail(r["run_id"]) or r for r in persisted]
+        done_count = sum(1 for r in detailed if r["status"] in ("completed", "failed", "cancelled"))
+        all_done = done_count == len(detailed)
+        avg_prog = sum(r["progress"] for r in detailed) / max(1, len(detailed))
+        return {
+            "batch_id": batch_id,
+            "experiment_key": detailed[0]["experiment_key"],
+            "status": "completed" if all_done else "running",
+            "run_ids": [r["run_id"] for r in detailed],
+            "total_runs": len(detailed),
+            "completed_runs": done_count,
+            "progress": round(avg_prog, 3),
+            "runs": detailed,
+        }
 
     def cancel_batch(self, batch_id: str) -> bool:
         with self._lock:
@@ -434,6 +455,8 @@ class ExperimentRunnerManager:
                         "invariants_passed": inv_audit["all_passed"],
                     }
                 )
+                del world
+                gc.collect()
             except Exception as exc:
                 db.upsert_research_run(
                     run_id=run_id,

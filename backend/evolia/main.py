@@ -536,9 +536,9 @@ async def god_mode_command(req: GodModeCommandRequest) -> Dict[str, Any]:
 
 class ObservatoryBatchRequest(BaseModel):
     experiment_key: str
-    seeds: List[int] = Field(default_factory=lambda: [101, 202, 303])
-    ticks: int = Field(default=60, ge=20, le=400)
-    initial_population: int = Field(default=36, ge=16, le=100)
+    seeds: List[int] = Field(default_factory=lambda: [101, 202])
+    ticks: int = Field(default=50, ge=20, le=400)
+    initial_population: int = Field(default=22, ge=14, le=60)
     custom_groups: Optional[List[Dict[str, Any]]] = None
 
 
