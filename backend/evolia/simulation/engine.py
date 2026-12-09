@@ -636,6 +636,8 @@ class SimulationWorld:
                 if prev_peer is not None and prev_peer.alive:
                     actual_coop = 1.0 if prev_peer.last_action in ("cooperate", "trade", "communicate", "construct") else 0.0
                     p_err = abs(float(org.predicted_peer_coop) - actual_coop)
+                    if not hasattr(org, "peer_prediction_errors"):
+                        org.peer_prediction_errors = []
                     org.peer_prediction_errors.append(p_err)
                     if len(org.peer_prediction_errors) > 40:
                         org.peer_prediction_errors.pop(0)

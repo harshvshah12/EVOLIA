@@ -172,6 +172,10 @@ class CommunicationSystem:
         probs /= probs.sum()
         symbol = int(rng.choice(SIGNAL_VOCAB_SIZE, p=probs))
 
+        if not hasattr(self, "deceptive_signals"):
+            self.deceptive_signals = 0
+        if not hasattr(self, "detected_deceptions"):
+            self.detected_deceptions = 0
         self.total_signals += 1
         if is_deceptive:
             self.deceptive_signals += 1
@@ -247,7 +251,9 @@ class CommunicationSystem:
                 valid_rows += 1
         conv_score = (convergence / valid_rows) if valid_rows > 0 else 0.0
         mi_bits = self.mutual_information_bits()
-        dec_rate = (self.deceptive_signals / total) if self.total_signals > 0 else 0.0
+        dec_sig = getattr(self, "deceptive_signals", 0)
+        det_sig = getattr(self, "detected_deceptions", 0)
+        dec_rate = (dec_sig / total) if self.total_signals > 0 else 0.0
         return {
             "total_signals": self.total_signals,
             "vocabulary_active": len(self.active_symbols_used),
@@ -255,8 +261,8 @@ class CommunicationSystem:
             "signal_accuracy": round(self.successful_transfers / total, 4) if self.total_signals > 0 else 0.0,
             "information_transfer": self.successful_transfers,
             "mutual_information_ise": round(mi_bits, 4),
-            "deceptive_signals": self.deceptive_signals,
-            "detected_deceptions": self.detected_deceptions,
+            "deceptive_signals": dec_sig,
+            "detected_deceptions": det_sig,
             "deception_rate": round(dec_rate, 4),
             "convention_convergence": round(conv_score, 4),
             "convention_matrix": self.convention_counts.tolist(),
